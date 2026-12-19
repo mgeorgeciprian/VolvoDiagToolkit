@@ -45,7 +45,12 @@ def open_serial(port: str, baud: int = 38400, timeout: float = 0.2):
         import serial as pyserial  # noqa: PLC0415 — optional dependency
     except ImportError as exc:
         raise TransportError("pyserial required (pip install pyserial)") from exc
-    return pyserial.Serial(port, baud, timeout=timeout)
+    # serial_for_url also takes URLs: socket://host:port reaches a WiFi ELM327
+    # or the Android app's Bluetooth bridge; a plain device path works as before.
+    try:
+        return pyserial.serial_for_url(port, baudrate=baud, timeout=timeout)
+    except (pyserial.SerialException, OSError, ValueError) as exc:
+        raise TransportError(f"cannot open {port}: {exc}") from exc
 
 
 class _BtSerial:
@@ -93,6 +98,11 @@ class _BtSerial:
 # that accepts the 0x40xxxx diagnostic responses (mask second byte == 0x40).
 _SETUP = ("ATE0", "ATL0", "ATS1", "ATSP7", "ATH1", "ATCAF0",
           "ATCP00", "ATCM00FF0000", "ATCF00400000")
+# EXPERIMENTAL, unverified on a car: adapters with a second CAN transceiver on
+# OBD pins 3/11 (vLinker MS, OBDLink MX and other STN-command devices) select
+# the 125k medium/low-speed bus with the STN protocol 54 (29-bit, 125k, MS-CAN)
+# instead of ATSP7. A plain ELM327 answers "?" and the open fails cleanly.
+_MS_CAN_PROTOCOL = "STP54"
 _NON_DATA = ("NODATA", "CANERROR", "BUSERROR", "BUFFERFULL", "STOPPED",
              "UNABLETOCONNECT", "SEARCHING", "ERR", "?")
 
@@ -106,8 +116,9 @@ def _is_ok(reply: str) -> bool:
 
 class ElmCanLink(CanLink):
     def __init__(self, port: str = "/dev/rfcomm0", *, baud: int = 38400,
-                 extended: bool = True, serial=None) -> None:
+                 extended: bool = True, serial=None, ms_can: bool = False) -> None:
         self.port = port
+        self.ms_can = ms_can
         self.baud = baud
         self.extended = extended
         self._ser = serial          # inject a fake for tests; else pyserial opens it
@@ -116,7 +127,7 @@ class ElmCanLink(CanLink):
         self._opened = False
 
     def describe(self) -> str:
-        return f"ELM327 raw CAN {self.port}"
+        return f"ELM327 raw CAN {self.port}" + (" (MS-CAN pins 3/11)" if self.ms_can else "")
 
     def open(self) -> None:
         if self._opened:
@@ -131,6 +142,14 @@ class ElmCanLink(CanLink):
             # raw 29-bit mode, and without the filter it never shows the answers.
             # A clone that answers "?" must fail the open, not be reported ready.
             for cmd in _SETUP:
+                if cmd == "ATSP7" and self.ms_can:
+                    reply = self._cmd(_MS_CAN_PROTOCOL)
+                    if not _is_ok(reply):
+                        raise TransportError(
+                            f"adapter on {self.port} has no MS-CAN protocol "
+                            f"({_MS_CAN_PROTOCOL} answered {reply.strip()!r}); the 125k "
+                            "bus needs a vLinker MS / STN-type adapter")
+                    continue
                 self._expect_ok(cmd)
         except BaseException:
             self._release()   # never leave the port open behind a failed open()

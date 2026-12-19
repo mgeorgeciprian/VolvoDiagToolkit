@@ -84,3 +84,63 @@ class BtPortTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class _NoStnElm(FakeElm):
+    """A plain ELM327 clone: no STN command set, so STP54 answers "?"."""
+
+    def write(self, data):
+        if data.decode("latin-1").strip().upper() == "STP54":
+            self.sent.append("STP54")
+            self._out += b"?\r\r>"
+        else:
+            super().write(data)
+
+
+class ElmMsCanTest(unittest.TestCase):
+    def test_ms_can_selects_stn_protocol_instead_of_atsp7(self):
+        link = ElmCanLink("fake", serial=FakeElm(), ms_can=True)
+        link.open()
+        self.assertIn("STP54", link._ser.sent)
+        self.assertNotIn("ATSP7", link._ser.sent)
+        self.assertIn("ATCAF0", link._ser.sent)
+
+    def test_plain_elm_fails_the_ms_can_open_cleanly(self):
+        link = ElmCanLink("fake", serial=_NoStnElm(), ms_can=True)
+        with self.assertRaises(TransportError):
+            link.open()
+        self.assertFalse(link._opened)
+
+
+class SocketUrlTest(unittest.TestCase):
+    def test_open_serial_accepts_a_tcp_url(self):
+        """socket://host:port reaches a WiFi ELM327 or the Android Bluetooth bridge."""
+        import socket
+        import threading
+        import time
+
+        from volvo_diag.transport.elm_can import open_serial
+
+        try:
+            import serial  # noqa: F401
+        except ImportError:
+            self.skipTest("pyserial not installed")
+        srv = socket.socket()
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+
+        def serve():
+            conn, _ = srv.accept()
+            conn.recv(16)
+            conn.sendall(b"OK>")
+            time.sleep(0.5)
+            conn.close()
+
+        threading.Thread(target=serve, daemon=True).start()
+        port = open_serial("socket://127.0.0.1:%d" % srv.getsockname()[1], timeout=1)
+        try:
+            port.write(b"ATZ\r")
+            self.assertEqual(port.read(3), b"OK>")
+        finally:
+            port.close()
+            srv.close()

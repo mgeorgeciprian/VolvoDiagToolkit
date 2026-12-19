@@ -95,6 +95,7 @@ Which vehicles/transports are covered is also a machine-readable manifest,
 | [vida-proxy.md](docs/vida-proxy.md) | the logging proxy: register it, prove it, the log format |
 | [adding-vehicle.md](docs/adding-vehicle.md) | filling the parameter database (proxy logs + CarCom), status ladder |
 | [config.md](docs/config.md) | the CEM configuration blocks, the checksum, and why writing is gated |
+| [android.md](docs/android.md) | experimental Android app (Bluetooth ELM327, built by GitHub Actions) |
 | [transports.md](docs/transports.md) | J2534 / SocketCAN / ELM327 — the capability matrix and ELM limits |
 | [carcom.md](docs/carcom.md) | extracting definitions from VIDA's SQL database |
 | [volvo-protocol.md](docs/volvo-protocol.md) · [method.md](docs/method.md) | the on-wire A6/B9 protocol (service-byte table) · how a single parameter is found |

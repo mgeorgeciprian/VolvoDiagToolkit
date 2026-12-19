@@ -68,7 +68,11 @@ class VolvoBackend:
         if self.args.transport == "elm":
             from .transport.elm_can import ElmCanLink
             elm_port = getattr(self.args, "elm_port", None) or self.args.port
-            link = ElmCanLink(elm_port, baud=getattr(self.args, "elm_baud", 38400))
+            # 125k over an ELM-type adapter is the experimental MS-CAN path
+            # (--elm-ms-can): only adapters wired to OBD pins 3/11 can do it.
+            ms_can = self.db.bus(self._bus).baudrate == 125000
+            link = ElmCanLink(elm_port, baud=getattr(self.args, "elm_baud", 38400),
+                              ms_can=ms_can)
             link.open()   # closes its own serial port if the adapter setup fails
             self._link = link
             self._ecm = VolvoEcm(self._link, group=group, timeout=1.0)  # ELM is slower
@@ -87,7 +91,7 @@ class VolvoBackend:
         # An ELM327 reaches only OBD-accessible buses (no vendor bus switch), so
         # offer just those; a J2534 device can switch every bus in the profile.
         buses = self.db.serve_buses()
-        if self.args.transport == "elm":
+        if self.args.transport == "elm" and not getattr(self.args, "elm_ms_can", False):
             buses = [b for b in buses if b.obd]
         return [{"id": b.id, "label": b.label, "baudrate": b.baudrate} for b in buses]
 
@@ -98,8 +102,10 @@ class VolvoBackend:
         from .transport.base import TransportError
 
         bus = self.db.bus(bus_id)  # validate before touching the link
-        if self.args.transport == "elm" and not bus.obd:
-            raise ValueError("ELM327 only reaches OBD-accessible buses")
+        if (self.args.transport == "elm" and not bus.obd
+                and not getattr(self.args, "elm_ms_can", False)):
+            raise ValueError("ELM327 only reaches OBD-accessible buses "
+                             "(--elm-ms-can enables the experimental 125k path)")
         # Atomic: if the new bus fails to open (the 125k low-speed connect is
         # driver-dependent and may be rejected), roll back to the bus that was
         # working so the dashboard keeps polling instead of getting stuck on a
