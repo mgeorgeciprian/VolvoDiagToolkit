@@ -437,8 +437,9 @@ public class MainActivity extends Activity {
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         webView.setWebViewClient(new WebViewClient());
+        webView.setBackgroundColor(BG);
         setContentView(webView);
-        webView.loadUrl("http://127.0.0.1:" + HTTP_PORT + "/");
+        webView.loadUrl("http://127.0.0.1:" + HTTP_PORT + "/app");
     }
 
     private void copyAssets(String assetPath, File target) throws IOException {

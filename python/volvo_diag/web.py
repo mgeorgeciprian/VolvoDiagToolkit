@@ -22,6 +22,7 @@ from abc import ABC, abstractmethod
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from .categories import categorize
+from .mobile import PAGE as MOBILE_PAGE
 
 
 class Backend(ABC):
@@ -807,6 +808,7 @@ def make_server(backend: Backend, interval: float = 0.5,
     state = _State(backend)
 
     page = PAGE.replace("__INTERVAL__", str(int(interval * 1000))).encode("utf-8")
+    mobile_page = MOBILE_PAGE.encode("utf-8")   # phone layout, same endpoints
 
     class BadRequest(Exception):
         def __init__(self, code: int, message: str) -> None:
@@ -878,6 +880,12 @@ def make_server(backend: Backend, interval: float = 0.5,
                 self.send_header("Content-Length", str(len(page)))
                 self.end_headers()
                 self.wfile.write(page)
+            elif path == "/app":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(mobile_page)))
+                self.end_headers()
+                self.wfile.write(mobile_page)
             elif path == "/meta":
                 self._json({"description": backend.description(),
                             "buses": backend.buses(), "current_bus": backend.current_bus(),

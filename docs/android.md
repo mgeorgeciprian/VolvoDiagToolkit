@@ -9,7 +9,8 @@ How it works:
 
 - the unchanged `volvo_diag` package runs in-process through
   [Chaquopy](https://chaquo.com/chaquopy/);
-- the dashboard is served on `127.0.0.1:8080` and shown in a WebView;
+- the phone layout (`/app`: home, gauges, live data, fault codes, car info) is
+  served on `127.0.0.1:8080` and shown in a WebView; the desktop dashboard stays at `/`;
 - Python on Android cannot open a classic-Bluetooth serial port, so the app runs
   a small SPP <-> TCP bridge and the ELM transport opens
   `socket://127.0.0.1:35000` (the same URL form also reaches a WiFi ELM327 from

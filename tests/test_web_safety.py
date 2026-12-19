@@ -234,3 +234,18 @@ class DtcScanReportingTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MobilePageTest(unittest.TestCase):
+    def test_app_serves_the_phone_page_without_a_clear_control(self):
+        srv = Server(RecordingBackend(True))
+        self.addCleanup(srv.close)
+        conn = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=5)
+        conn.request("GET", "/app", headers={"Host": f"127.0.0.1:{srv.port}"})
+        resp = conn.getresponse()
+        html = resp.read().decode("utf-8")
+        conn.close()
+        self.assertEqual(resp.status, 200)
+        self.assertIn("Volvo Diag", html)
+        # The phone page is read-only by construction: it never calls the write.
+        self.assertNotIn("/dtc/clear", html)

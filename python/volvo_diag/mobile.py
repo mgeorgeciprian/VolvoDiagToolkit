@@ -1,0 +1,468 @@
+"""Phone-shaped dashboard, served at /app.
+
+A separate page over the same JSON endpoints as the desktop dashboard (/meta,
+/params, /select, /data, /dtc, /config, /bus): a home screen, gauges, a live
+parameter list, trouble codes and the car's identity/configuration, with a
+bottom navigation bar. Read-only: it has no "clear codes" control.
+"""
+
+PAGE = r"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Volvo Diag</title>
+<style>
+:root{
+  color-scheme:dark;
+  --bg:#0e1317; --card:#182028; --card2:#131a21; --line:#2a3540;
+  --text:#e8eef2; --muted:#93a1ad; --dim:#62707c;
+  --accent:#3d8bfd; --accent-soft:rgba(61,139,253,.16);
+  --ok:#4fbf7a; --warn:#e0a13c; --bad:#ff8a80;
+  --mono:ui-monospace,"Roboto Mono",Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--text);
+  font:15px/1.45 system-ui,-apple-system,Roboto,"Segoe UI",sans-serif;
+  -webkit-font-smoothing:antialiased;overscroll-behavior:none}
+#app{max-width:640px;margin:0 auto;min-height:100%;
+  padding:0 16px calc(84px + env(safe-area-inset-bottom))}
+header{position:sticky;top:0;z-index:5;background:var(--bg);
+  padding:calc(14px + env(safe-area-inset-top)) 0 12px;display:flex;align-items:center;gap:10px}
+header h1{font-size:20px;font-weight:700;margin:0;flex:1;min-width:0;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chip{font-size:12px;font-weight:600;color:var(--muted);border:1px solid var(--line);
+  border-radius:999px;padding:4px 10px;white-space:nowrap}
+.chip.demo{color:var(--warn);border-color:var(--warn)}
+.screen{display:none}
+.screen.on{display:block}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px}
+.card+.card,.card+.grid,.grid+.card,.card+.btn,.btn+.card{margin-top:12px}
+.lbl{font-size:12px;font-weight:700;letter-spacing:.08em;color:var(--muted);text-transform:uppercase}
+.muted{color:var(--muted)}
+.small{font-size:13px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+/* home */
+.status{display:flex;align-items:center;gap:12px}
+.dot{width:12px;height:12px;border-radius:50%;background:var(--ok);flex:none}
+.dot.off{background:var(--bad)}
+.status .t{font-weight:600}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;
+  min-height:118px;display:flex;flex-direction:column;justify-content:space-between;
+  color:var(--text);text-align:left;font:inherit;cursor:pointer}
+.tile:active{background:var(--card2)}
+.tile svg{width:30px;height:30px;stroke:var(--accent);fill:none;stroke-width:1.8;
+  stroke-linecap:round;stroke-linejoin:round}
+.tile b{display:block;font-size:16px}
+.tile span{font-size:13px;color:var(--muted)}
+/* gauges */
+.gauge{background:var(--card);border:1px solid var(--line);border-radius:16px;
+  padding:12px 10px 12px;text-align:center}
+.gauge svg{width:100%;max-width:150px;height:auto;display:block;margin:0 auto}
+.gauge .track{stroke:var(--line)}
+.gauge .arc{stroke:var(--accent);transition:stroke-dashoffset .35s ease}
+.gauge.stale .arc{stroke:var(--dim)}
+.gauge .v{font:700 26px var(--mono);fill:var(--text)}
+.gauge .u{font:500 12px system-ui,sans-serif;fill:var(--muted)}
+.gauge .n{font-size:13px;color:var(--muted);margin-top:2px;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* live list */
+input[type=search]{width:100%;background:var(--card);color:var(--text);
+  border:1px solid var(--line);border-radius:12px;padding:12px 14px;font:inherit;font-size:16px}
+input[type=search]:focus{outline:none;border-color:var(--accent)}
+.group{margin-top:12px;background:var(--card);border:1px solid var(--line);
+  border-radius:16px;overflow:hidden}
+.ghead{display:flex;align-items:center;gap:10px;padding:14px 16px;cursor:pointer}
+.ghead .gn{flex:1;font-weight:600}
+.ghead .cnt{font-size:12px;color:var(--muted)}
+.ghead .chev{color:var(--muted);transition:transform .15s}
+.group.open .chev{transform:rotate(90deg)}
+.gbody{display:none;border-top:1px solid var(--line)}
+.group.open .gbody{display:block}
+.row{display:flex;align-items:center;gap:12px;padding:13px 16px;cursor:pointer;
+  border-top:1px solid var(--line)}
+.row:first-child{border-top:0}
+.row .box{width:20px;height:20px;border-radius:6px;border:2px solid var(--dim);flex:none}
+.row.sel .box{background:var(--accent);border-color:var(--accent)}
+.row .nm{flex:1;min-width:0}
+.row .val{font:600 15px var(--mono);color:var(--text);white-space:nowrap}
+.row .val small{font:400 12px system-ui,sans-serif;color:var(--muted);margin-left:4px}
+.row .val.bad{color:var(--dim);font-weight:400}
+/* codes */
+.btn{display:block;width:100%;border:0;border-radius:14px;background:var(--accent);color:#fff;
+  font:700 16px system-ui,sans-serif;padding:15px;cursor:pointer}
+.btn:disabled{opacity:.5}
+.btn.ghost{background:transparent;border:1px solid var(--line);color:var(--text)}
+.dtc{display:flex;gap:14px;align-items:flex-start}
+.dtc .code{font:700 17px var(--mono);color:var(--bad)}
+.dtc .ecu{font-size:12px;font-weight:700;color:var(--muted);letter-spacing:.06em}
+.dtc .txt{flex:1;min-width:0}
+.center{text-align:center;padding:28px 12px}
+.center .big{font-size:17px;font-weight:600;margin-bottom:4px}
+.okc{color:var(--ok)} .badc{color:var(--bad)}
+/* car */
+.kv{display:flex;justify-content:space-between;gap:14px;padding:11px 0;border-top:1px solid var(--line)}
+.kv:first-of-type{border-top:0}
+.kv .k{color:var(--muted)}
+.kv .v{font-family:var(--mono);text-align:right;word-break:break-word}
+.seg{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+.seg button{border:1px solid var(--line);background:var(--card2);color:var(--text);
+  border-radius:12px;padding:12px 14px;font:inherit;text-align:left;cursor:pointer}
+.seg button.on{border-color:var(--accent);background:var(--accent-soft);font-weight:600}
+/* nav */
+nav{position:fixed;left:0;right:0;bottom:0;z-index:10;background:#11181e;
+  border-top:1px solid var(--line);display:flex;justify-content:center;
+  padding-bottom:env(safe-area-inset-bottom)}
+nav .in{display:flex;width:100%;max-width:640px}
+nav button{flex:1;background:none;border:0;color:var(--muted);padding:9px 2px 8px;
+  font:600 11px system-ui,sans-serif;cursor:pointer;display:flex;flex-direction:column;
+  align-items:center;gap:3px}
+nav svg{width:24px;height:24px;stroke:currentColor;fill:none;stroke-width:1.8;
+  stroke-linecap:round;stroke-linejoin:round}
+nav button.on{color:var(--accent)}
+.hide{display:none!important}
+@media (prefers-reduced-motion:reduce){.gauge .arc{transition:none}}
+</style></head>
+<body>
+<div id="app">
+  <header><h1 id="title">Volvo Diag</h1><span class="chip" id="busChip"></span></header>
+
+  <section class="screen on" id="s-home">
+    <div class="card status"><span class="dot" id="connDot"></span>
+      <div><div class="t" id="connTitle">Connecting…</div>
+      <div class="muted small" id="connSub"></div></div></div>
+    <div class="grid" style="margin-top:12px">
+      <button class="tile" data-go="dash"><svg viewBox="0 0 24 24"><path d="M4 16a8 8 0 1 1 16 0"/><path d="M12 16l4-5"/></svg>
+        <div><b>Dashboard</b><span>Gauges for the essentials</span></div></button>
+      <button class="tile" data-go="live"><svg viewBox="0 0 24 24"><path d="M3 12h4l2-6 4 12 2-6h6"/></svg>
+        <div><b>Live data</b><span id="tileLive">All sensors</span></div></button>
+      <button class="tile" data-go="codes"><svg viewBox="0 0 24 24"><path d="M12 3l9 16H3z"/><path d="M12 10v4M12 17v.5"/></svg>
+        <div><b>Fault codes</b><span>Scan the modules</span></div></button>
+      <button class="tile" data-go="car"><svg viewBox="0 0 24 24"><path d="M4 16l1.5-5a2 2 0 0 1 2-1.5h9a2 2 0 0 1 2 1.5L20 16v3h-2v-2H6v2H4z"/><path d="M7.5 14h.5M16 14h.5"/></svg>
+        <div><b>Car info</b><span>VIN and configuration</span></div></button>
+    </div>
+    <p class="muted small" style="margin:16px 4px 0">Read-only. Do not use while driving.</p>
+  </section>
+
+  <section class="screen" id="s-dash">
+    <div class="grid" id="gauges"></div>
+    <div class="card center hide" id="dashEmpty"><div class="big">No gauges on this bus</div>
+      <div class="muted">Switch to the 500k bus under Car info.</div></div>
+  </section>
+
+  <section class="screen" id="s-live">
+    <input type="search" id="filter" placeholder="Search sensors" autocomplete="off">
+    <div id="groups"></div>
+  </section>
+
+  <section class="screen" id="s-codes">
+    <button class="btn" id="scanBtn">Scan for fault codes</button>
+    <div id="codesOut" style="margin-top:12px"></div>
+  </section>
+
+  <section class="screen" id="s-car">
+    <div class="card"><div class="lbl">Connection</div>
+      <div id="carConn" style="margin-top:8px"></div>
+      <div class="seg" id="busSeg"></div></div>
+    <div class="card"><div class="lbl">Identity</div><div id="ident" style="margin-top:6px"></div></div>
+    <div class="card"><div class="lbl">Configuration</div><div id="conf" style="margin-top:6px"></div></div>
+    <button class="btn ghost" id="cfgBtn">Read again</button>
+  </section>
+</div>
+
+<nav><div class="in">
+  <button data-go="home" class="on"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg>Home</button>
+  <button data-go="dash"><svg viewBox="0 0 24 24"><path d="M4 16a8 8 0 1 1 16 0"/><path d="M12 16l4-5"/></svg>Dashboard</button>
+  <button data-go="live"><svg viewBox="0 0 24 24"><path d="M3 12h4l2-6 4 12 2-6h6"/></svg>Live</button>
+  <button data-go="codes"><svg viewBox="0 0 24 24"><path d="M12 3l9 16H3z"/><path d="M12 10v4M12 17v.5"/></svg>Codes</button>
+  <button data-go="car"><svg viewBox="0 0 24 24"><path d="M4 16l1.5-5a2 2 0 0 1 2-1.5h9a2 2 0 0 1 2 1.5L20 16v3h-2v-2H6v2H4z"/></svg>Car</button>
+</div></nav>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? "" : s).replace(/[&<>"]/g,
+  c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const TITLES = {home:"Volvo Diag", dash:"Dashboard", live:"Live data", codes:"Fault codes", car:"Car info"};
+
+// Preferred gauges: [candidate keys, short name, min, max]. The first key the
+// current bus offers wins; anything missing is simply left out.
+const GAUGES = [
+  [["rpm"], "Engine speed", 0, 5000],
+  [["coolant_temperature","clt"], "Coolant", -20, 130],
+  [["boost_actual","boost"], "Boost", 80, 260],
+  [["battery_voltage","battery_voltage_to_control_module"], "Battery", 10, 16],
+  [["intake_air_temperature","iat"], "Intake air", -20, 80],
+  [["exhaust_temperature","egt","dpf_temperature_upstream"], "Exhaust / DPF", 0, 800],
+];
+
+let meta = {buses:[], current_bus:"", description:""};
+let params = [];
+let screen = "home";
+let dash = [];                 // [{key,name,min,max}]
+let watched = new Set();
+let openGroups = new Set();
+let latest = {};               // key -> row
+let pollTimer = null, pollGen = 0;
+let cfgLoaded = false;
+
+async function getJSON(path){
+  const r = await fetch(path, {cache:"no-store"});
+  return r.json();
+}
+async function postJSON(path, body){
+  const r = await fetch(path, {method:"POST", headers:{"Content-Type":"application/json"},
+                               body:JSON.stringify(body)});
+  return r.json();
+}
+
+function setConn(ok, title, sub){
+  $("connDot").className = "dot" + (ok ? "" : " off");
+  $("connTitle").textContent = title;
+  $("connSub").textContent = sub || "";
+}
+
+async function loadMeta(){
+  meta = await getJSON("/meta");
+  const bus = meta.buses.find(b => b.id === meta.current_bus);
+  const demo = /^FAKE/i.test(meta.description);
+  const chip = $("busChip");
+  chip.textContent = demo ? "Demo data" : (bus ? Math.round(bus.baudrate/1000) + "k bus" : "");
+  chip.className = "chip" + (demo ? " demo" : "");
+  setConn(true, demo ? "Demo mode" : "Connected",
+          demo ? "Synthetic values, not from a car" : meta.description);
+  $("carConn").textContent = meta.description;
+  $("busSeg").innerHTML = meta.buses.map(b =>
+    `<button data-bus="${esc(b.id)}" class="${b.id === meta.current_bus ? "on" : ""}">${esc(b.label)}</button>`
+  ).join("");
+}
+
+async function loadParams(){
+  const res = await getJSON("/params");
+  params = res.params || [];
+  const have = new Set(params.map(p => p.key));
+  dash = [];
+  for (const [keys, name, min, max] of GAUGES){
+    const key = keys.find(k => have.has(k));
+    if (key) dash.push({key, name, min, max});
+  }
+  watched = new Set([...watched].filter(k => have.has(k)));
+  $("tileLive").textContent = params.length + " sensors on this bus";
+  buildGauges();
+  buildLive();
+}
+
+/* ---------- gauges ---------- */
+const R = 52, C = 2 * Math.PI * R, SWEEP = 0.75;   // 270 degree arc
+function buildGauges(){
+  $("dashEmpty").classList.toggle("hide", dash.length > 0);
+  $("gauges").innerHTML = dash.map(g => `
+    <div class="gauge stale" id="g-${esc(g.key)}">
+      <svg viewBox="0 0 130 118" role="img" aria-label="${esc(g.name)}">
+        <g transform="rotate(135 65 65)" fill="none" stroke-width="10" stroke-linecap="round">
+          <circle class="track" cx="65" cy="65" r="${R}" stroke-dasharray="${C*SWEEP} ${C}"/>
+          <circle class="arc" cx="65" cy="65" r="${R}" stroke-dasharray="${C*SWEEP} ${C}"
+                  stroke-dashoffset="${C*SWEEP}"/>
+        </g>
+        <text class="v" x="65" y="70" text-anchor="middle">–</text>
+        <text class="u" x="65" y="90" text-anchor="middle"></text>
+      </svg>
+      <div class="n">${esc(g.name)}</div>
+    </div>`).join("");
+}
+function fmt(num, text){
+  if (typeof num !== "number") return text == null || text === "" ? "–" : String(text);
+  const a = Math.abs(num);
+  return a >= 100 ? num.toFixed(0) : a >= 10 ? num.toFixed(1) : num.toFixed(2);
+}
+function paintGauges(){
+  for (const g of dash){
+    const el = $("g-" + g.key); if (!el) continue;
+    const row = latest[g.key];
+    const ok = row && row.ok && typeof row.num === "number";
+    el.classList.toggle("stale", !ok);
+    el.querySelector(".v").textContent = ok ? fmt(row.num) : "–";
+    el.querySelector(".u").textContent = row ? (row.unit || "") : "";
+    const frac = ok ? Math.min(1, Math.max(0, (row.num - g.min) / (g.max - g.min))) : 0;
+    el.querySelector(".arc").setAttribute("stroke-dashoffset", C * SWEEP * (1 - frac));
+  }
+}
+
+/* ---------- live list ---------- */
+function buildLive(){
+  const q = $("filter").value.trim().toLowerCase();
+  const groups = new Map();
+  for (const p of params){
+    if (q && !(p.name.toLowerCase().includes(q) || p.key.toLowerCase().includes(q))) continue;
+    if (!groups.has(p.category)) groups.set(p.category, []);
+    groups.get(p.category).push(p);
+  }
+  if (!groups.size){
+    $("groups").innerHTML = `<div class="card center" style="margin-top:12px">
+      <div class="muted">${params.length ? "No sensor matches." : "No sensors on this bus."}</div></div>`;
+    return;
+  }
+  let html = "";
+  for (const [cat, list] of groups){
+    const open = q || openGroups.has(cat);
+    const n = list.filter(p => watched.has(p.key)).length;
+    html += `<div class="group${open ? " open" : ""}" data-cat="${esc(cat)}">
+      <div class="ghead"><span class="chev">›</span><span class="gn">${esc(cat)}</span>
+        <span class="cnt">${n ? n + " of " : ""}${list.length}</span></div>
+      <div class="gbody">` + list.map(p => `
+        <div class="row${watched.has(p.key) ? " sel" : ""}" data-key="${esc(p.key)}">
+          <span class="box"></span><span class="nm">${esc(p.name)}</span>
+          <span class="val" id="v-${esc(p.key)}"></span></div>`).join("") + `</div></div>`;
+  }
+  $("groups").innerHTML = html;
+  paintLive();
+}
+function paintLive(){
+  for (const key of watched){
+    const el = $("v-" + key); if (!el) continue;
+    const row = latest[key];
+    if (!row){ el.textContent = "…"; el.className = "val bad"; continue; }
+    if (!row.ok){ el.textContent = "no answer"; el.className = "val bad"; continue; }
+    el.className = "val";
+    el.innerHTML = esc(fmt(row.num, row.value)) + (row.unit ? `<small>${esc(row.unit)}</small>` : "");
+  }
+}
+
+/* ---------- polling: only while a screen that shows values is open ---------- */
+function wantedKeys(){
+  if (screen === "dash") return dash.map(g => g.key);
+  if (screen === "live") return [...watched];
+  return [];
+}
+async function syncSelection(){
+  const gen = ++pollGen;
+  clearTimeout(pollTimer);
+  const keys = wantedKeys();
+  try { await postJSON("/select", keys); } catch (e) { /* the poll reports it */ }
+  if (gen === pollGen && keys.length) poll(gen);
+}
+async function poll(gen){
+  if (gen !== pollGen) return;
+  try {
+    const d = await getJSON("/data");
+    if (gen !== pollGen) return;
+    for (const row of d.rows || []) latest[row.key] = row;
+    if (screen === "dash") paintGauges(); else if (screen === "live") paintLive();
+  } catch (e) {
+    setConn(false, "Lost the connection", "The app's local server is not answering.");
+  }
+  pollTimer = setTimeout(() => poll(gen), 350);
+}
+
+/* ---------- codes ---------- */
+async function scanCodes(){
+  const btn = $("scanBtn"), out = $("codesOut");
+  btn.disabled = true; btn.textContent = "Scanning…";
+  out.innerHTML = "";
+  try {
+    const d = await getJSON("/dtc");
+    const bus = meta.buses.find(b => b.id === (d.bus || meta.current_bus));
+    const where = bus ? esc(bus.label) : "this bus";
+    if (d.error){
+      out.innerHTML = `<div class="card center"><div class="big badc">Scan failed</div>
+        <div class="muted small">${esc(d.error)}</div></div>`;
+    } else if (!(d.dtcs || []).length){
+      out.innerHTML = `<div class="card center"><div class="big okc">No fault codes</div>
+        <div class="muted small">Scanned: ${where}</div></div>`;
+    } else {
+      out.innerHTML = `<div class="muted small" style="margin:0 4px 10px">${d.dtcs.length} found · ${where}</div>` +
+        d.dtcs.map(c => `<div class="card dtc"><div><div class="ecu">${esc(c.ecu)}</div>
+          <div class="code">${esc(c.code)}</div></div>
+          <div class="txt">${esc(c.text || "No description for this code")}</div></div>`).join("");
+    }
+  } catch (e) {
+    out.innerHTML = `<div class="card center"><div class="big badc">Scan failed</div>
+      <div class="muted small">${esc(e)}</div></div>`;
+  }
+  btn.disabled = false; btn.textContent = "Scan again";
+}
+
+/* ---------- car ---------- */
+function kv(list){
+  if (!list || !list.length) return `<div class="muted small" style="padding:8px 0">Nothing read.</div>`;
+  return list.map(i => `<div class="kv"><span class="k">${esc(i.name)}</span>
+    <span class="v">${esc(i.value)}</span></div>`).join("");
+}
+async function loadConfig(){
+  $("ident").innerHTML = $("conf").innerHTML = `<div class="muted small" style="padding:8px 0">Reading…</div>`;
+  try {
+    const d = await getJSON("/config");
+    if (d.error){
+      $("ident").innerHTML = `<div class="badc small" style="padding:8px 0">${esc(d.error)}</div>`;
+      $("conf").innerHTML = "";
+    } else {
+      $("ident").innerHTML = kv(d.identity);
+      $("conf").innerHTML = kv(d.car_config);
+    }
+    cfgLoaded = true;
+  } catch (e) {
+    $("ident").innerHTML = `<div class="badc small" style="padding:8px 0">${esc(e)}</div>`;
+    $("conf").innerHTML = "";
+  }
+}
+async function switchBus(id){
+  if (id === meta.current_bus) return;
+  pollGen++; clearTimeout(pollTimer);
+  $("carConn").textContent = "Switching bus…";
+  try {
+    const res = await postJSON("/bus", {id});
+    if (!res.ok) alertInline(res.error || "The bus switch failed.");
+  } catch (e) { alertInline(String(e)); }
+  latest = {}; cfgLoaded = false;
+  await loadMeta(); await loadParams();
+  $("codesOut").innerHTML = ""; $("scanBtn").textContent = "Scan for fault codes";
+  if (screen === "car") loadConfig();
+}
+function alertInline(msg){
+  setConn(true, "Bus not switched", msg);
+  $("carConn").textContent = msg;
+}
+
+/* ---------- navigation ---------- */
+function go(name){
+  screen = name;
+  for (const s of document.querySelectorAll(".screen")) s.classList.toggle("on", s.id === "s-" + name);
+  for (const b of document.querySelectorAll("nav button")) b.classList.toggle("on", b.dataset.go === name);
+  $("title").textContent = TITLES[name];
+  window.scrollTo(0, 0);
+  syncSelection();
+  if (name === "car" && !cfgLoaded) loadConfig();
+}
+document.addEventListener("click", ev => {
+  const nav = ev.target.closest("[data-go]");
+  if (nav){ go(nav.dataset.go); return; }
+  const bus = ev.target.closest("[data-bus]");
+  if (bus){ switchBus(bus.dataset.bus); return; }
+  const head = ev.target.closest(".ghead");
+  if (head){
+    const g = head.parentNode, cat = g.dataset.cat;
+    if (g.classList.toggle("open")) openGroups.add(cat); else openGroups.delete(cat);
+    return;
+  }
+  const row = ev.target.closest(".row");
+  if (row){
+    const key = row.dataset.key;
+    if (watched.has(key)){ watched.delete(key); $("v-" + key).textContent = ""; }
+    else watched.add(key);
+    row.classList.toggle("sel", watched.has(key));
+    const g = row.closest(".group"), all = g.querySelectorAll(".row").length;
+    const n = g.querySelectorAll(".row.sel").length;
+    g.querySelector(".cnt").textContent = (n ? n + " of " : "") + all;
+    paintLive(); syncSelection();
+  }
+});
+$("filter").addEventListener("input", buildLive);
+$("scanBtn").addEventListener("click", scanCodes);
+$("cfgBtn").addEventListener("click", loadConfig);
+
+(async function start(){
+  try { await loadMeta(); await loadParams(); }
+  catch (e) { setConn(false, "Not connected", String(e)); }
+})();
+</script>
+</body></html>
+"""
