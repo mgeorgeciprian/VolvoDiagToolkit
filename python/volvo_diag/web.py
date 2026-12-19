@@ -328,6 +328,25 @@ PAGE = r"""<!doctype html>
  .badge{display:inline-block;font-size:10px;color:var(--exp);border:1px solid var(--exp);
         border-radius:5px;padding:1px 6px;margin-left:8px;letter-spacing:.05em;vertical-align:middle}
  .hide{display:none!important}
+ /* ---- phones: one column, controls on top, the page itself scrolls ---- */
+ @media (max-width:720px){
+   html,body{height:auto}
+   body{display:block;font-size:15px}
+   #side{height:auto;overflow:visible;border-right:0;border-bottom:1px solid var(--edge)}
+   .brand h1{font-size:16px}
+   select,input[type=text]{font-size:16px;padding:11px 12px}
+   .tab{padding:11px 0;font-size:14px}
+   .plist{flex:none;max-height:42vh;padding-bottom:8px}
+   .item{padding:10px 8px}
+   .ghead{padding:10px 8px}
+   .hint{padding:10px 12px}
+   #main{height:auto;overflow:visible;padding:16px 12px 48px}
+   #cards{grid-template-columns:1fr;gap:12px}
+   .bar .meta{margin-left:0;width:100%}
+   .btn{padding:11px 14px;font-size:14px}
+   .crow{padding:10px 12px}
+   .cfg{max-width:none}
+ }
 </style></head><body>
 <aside id="side">
   <div class="brand">
@@ -355,7 +374,7 @@ PAGE = r"""<!doctype html>
 <template id="tpl-main-live">
   <div class="bar"><h2>Live</h2><span class="meta" id="meta"></span></div>
   <div id="cards"></div>
-  <div class="empty" id="empty">Tick parameters on the left to chart them.</div>
+  <div class="empty" id="empty">Tick parameters in the list to chart them.</div>
 </template>
 
 <script>
