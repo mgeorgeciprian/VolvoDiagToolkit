@@ -6,6 +6,8 @@ import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.content.pm.PackageManager;
 import android.content.res.AssetManager;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -19,6 +21,8 @@ import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
 
@@ -53,6 +57,9 @@ public class MainActivity extends Activity {
     private Button connectButton;
     private Button demoButton;
     private TextView status;
+    private TextView details;
+    private ProgressBar progress;
+    private LinearLayout statusCard;
     private WebView webView;
     private BtBridge bridge;
     private volatile boolean started;
@@ -70,56 +77,193 @@ public class MainActivity extends Activity {
         }
     }
 
+    private static final int BG = 0xFF0E1317;
+    private static final int CARD = 0xFF182028;
+    private static final int LINE = 0xFF2A3540;
+    private static final int TEXT = 0xFFE8EEF2;
+    private static final int MUTED = 0xFF93A1AD;
+    private static final int ACCENT = 0xFF3D8BFD;
+    private static final int ERROR = 0xFFFF8A80;
+
+    private int dp(int value) {
+        return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
+    }
+
+    private GradientDrawable shape(int fill, int stroke, int radiusDp) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(fill);
+        g.setCornerRadius(dp(radiusDp));
+        if (stroke != 0) {
+            g.setStroke(dp(1), stroke);
+        }
+        return g;
+    }
+
+    private LinearLayout.LayoutParams block(int topMarginDp) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(topMarginDp);
+        return lp;
+    }
+
+    private TextView text(String value, int sizeSp, int color) {
+        TextView t = new TextView(this);
+        t.setText(value);
+        t.setTextSize(sizeSp);
+        t.setTextColor(color);
+        return t;
+    }
+
+    private TextView label(String value) {
+        TextView t = text(value, 12, MUTED);
+        t.setLetterSpacing(0.08f);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        return t;
+    }
+
+    private LinearLayout card() {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setBackground(shape(CARD, LINE, 16));
+        c.setPadding(dp(16), dp(16), dp(16), dp(16));
+        return c;
+    }
+
+    private Button button(String value, boolean primary) {
+        Button b = new Button(this);
+        b.setText(value);
+        b.setAllCaps(false);
+        b.setTextSize(16);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setTextColor(primary ? 0xFFFFFFFF : TEXT);
+        b.setBackground(primary ? shape(ACCENT, 0, 14) : shape(0x00000000, LINE, 14));
+        b.setStateListAnimator(null);
+        b.setMinHeight(dp(54));
+        return b;
+    }
+
     private View buildSetupScreen() {
-        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        getWindow().setStatusBarColor(BG);
+        getWindow().setNavigationBarColor(BG);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(BG);
+        scroll.setFillViewport(true);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(pad, pad * 2, pad, pad);
+        root.setPadding(dp(20), dp(36), dp(20), dp(24));
+        scroll.addView(root);
 
-        TextView title = new TextView(this);
-        title.setText("Volvo Diag");
-        title.setTextSize(24);
+        TextView title = text("Volvo Diag", 30, TEXT);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
         root.addView(title);
+        root.addView(text("Read-only diagnostics for P1 Volvos (S40, V50, C30, C70)", 14, MUTED),
+                block(4));
 
-        TextView hint = new TextView(this);
-        hint.setText("Pair the ELM327 adapter (e.g. vLinker MS) in Android's Bluetooth "
-                + "settings first, plug it into the car and switch the ignition on.\n\n"
-                + "Read-only tool. Do not use while driving.");
-        hint.setPadding(0, pad / 2, 0, pad);
-        root.addView(hint);
-
+        // Adapter
+        LinearLayout adapterCard = card();
+        adapterCard.addView(label("ADAPTER"));
         deviceSpinner = new Spinner(this);
-        root.addView(deviceSpinner);
+        deviceSpinner.setBackground(shape(BG, LINE, 10));
+        deviceSpinner.setPadding(dp(4), dp(6), dp(4), dp(6));
+        adapterCard.addView(deviceSpinner, block(10));
+        adapterCard.addView(text("Pair it in Android's Bluetooth settings, plug it into the "
+                + "OBD port and turn the key to position II.", 13, MUTED), block(10));
+        root.addView(adapterCard, block(24));
 
+        // Options
+        LinearLayout optionCard = card();
+        optionCard.addView(label("OPTIONS"));
         msCanBox = new CheckBox(this);
-        msCanBox.setText("Experimental: 125k cabin bus (DIM) on adapters with MS-CAN");
-        root.addView(msCanBox);
+        msCanBox.setText("Cabin bus (instrument cluster)");
+        msCanBox.setTextColor(TEXT);
+        msCanBox.setTextSize(15);
+        optionCard.addView(msCanBox, block(6));
+        optionCard.addView(text("Experimental. Needs an adapter with MS-CAN, such as the "
+                + "vLinker MS. Leave off for the first connection.", 13, MUTED), block(2));
+        root.addView(optionCard, block(12));
 
-        connectButton = new Button(this);
-        connectButton.setText("Connect to car");
+        connectButton = button("Connect to car", true);
         connectButton.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 startDashboard(false);
             }
         });
-        root.addView(connectButton);
+        root.addView(connectButton, block(24));
 
-        demoButton = new Button(this);
-        demoButton.setText("Demo (no car, synthetic data)");
+        demoButton = button("Try the demo (no car)", false);
         demoButton.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 startDashboard(true);
             }
         });
-        root.addView(demoButton);
+        root.addView(demoButton, block(10));
 
-        status = new TextView(this);
-        status.setPadding(0, pad, 0, 0);
-        status.setTextIsSelectable(true);
-        root.addView(status);
-        return root;
+        // Status
+        statusCard = card();
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        progress = new ProgressBar(this);
+        progress.setVisibility(View.GONE);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(dp(22), dp(22));
+        plp.rightMargin = dp(12);
+        row.addView(progress, plp);
+        status = text("", 15, TEXT);
+        row.addView(status);
+        statusCard.addView(row);
+        details = text("", 11, MUTED);
+        details.setTypeface(Typeface.MONOSPACE);
+        details.setTextIsSelectable(true);
+        details.setVisibility(View.GONE);
+        statusCard.addView(details, block(10));
+        statusCard.setVisibility(View.GONE);
+        root.addView(statusCard, block(20));
+
+        root.addView(text("Do not use while driving.", 12, MUTED), block(20));
+        return scroll;
+    }
+
+    /** One line for the person, the raw text underneath for bug reports. */
+    private void show(String message, boolean busy, boolean error, String raw) {
+        statusCard.setVisibility(View.VISIBLE);
+        progress.setVisibility(busy ? View.VISIBLE : View.GONE);
+        status.setTextColor(error ? ERROR : TEXT);
+        status.setText(message);
+        if (raw == null || raw.length() == 0) {
+            details.setVisibility(View.GONE);
+        } else {
+            details.setText(raw);
+            details.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void setButtons(boolean enabled) {
+        connectButton.setEnabled(enabled);
+        demoButton.setEnabled(enabled);
+        connectButton.setAlpha(enabled ? 1f : 0.5f);
+        demoButton.setAlpha(enabled ? 1f : 0.5f);
+    }
+
+    private static String friendly(String raw) {
+        String r = raw.toLowerCase();
+        if (r.contains("bluetooth:")) {
+            return "Couldn't reach the adapter. Check it is plugged into the car, "
+                    + "the ignition is on and no other app is connected to it.";
+        }
+        if (r.contains("no ms-can") || r.contains("stp54")) {
+            return "This adapter did not accept the cabin-bus mode. Turn the option off "
+                    + "and connect again.";
+        }
+        if (r.contains("no elm327") || r.contains("rejected at")) {
+            return "The adapter answered, but not like an ELM327. Unplug it, plug it "
+                    + "back in and try again.";
+        }
+        if (r.contains("timed out")) {
+            return "The dashboard took too long to start. Close the app and open it again.";
+        }
+        return "Couldn't start. The details below help to find out why.";
     }
 
     private boolean needsBtPermission() {
@@ -134,7 +278,7 @@ public class MainActivity extends Activity {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQ_BT) {
             if (needsBtPermission()) {
-                status.setText("Bluetooth permission denied - only the demo is available.");
+                show("Bluetooth permission denied. Only the demo is available.", false, true, null);
             } else {
                 loadPairedDevices();
             }
@@ -147,9 +291,9 @@ public class MainActivity extends Activity {
         try {
             BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
             if (adapter == null) {
-                status.setText("This device has no Bluetooth.");
+                show("This device has no Bluetooth.", false, true, null);
             } else if (!adapter.isEnabled()) {
-                status.setText("Bluetooth is off - switch it on and reopen the app.");
+                show("Bluetooth is off. Switch it on and reopen the app.", false, true, null);
             } else {
                 Set<BluetoothDevice> bonded = adapter.getBondedDevices();
                 for (BluetoothDevice d : bonded) {
@@ -158,11 +302,11 @@ public class MainActivity extends Activity {
                     names.add((name == null ? "(unnamed)" : name) + "  " + d.getAddress());
                 }
                 if (devices.isEmpty()) {
-                    status.setText("No paired Bluetooth devices - pair the adapter first.");
+                    show("No paired Bluetooth devices. Pair the adapter first.", false, true, null);
                 }
             }
         } catch (SecurityException e) {
-            status.setText("Bluetooth permission missing.");
+            show("Bluetooth permission missing.", false, true, null);
         }
         deviceSpinner.setAdapter(new ArrayAdapter<String>(this,
                 android.R.layout.simple_spinner_dropdown_item, names));
@@ -187,16 +331,16 @@ public class MainActivity extends Activity {
         } else {
             int index = deviceSpinner.getSelectedItemPosition();
             if (index < 0 || index >= devices.size()) {
-                status.setText("Choose the paired adapter first.");
+                show("Choose the paired adapter first.", false, true, null);
                 return;
             }
             device = devices.get(index);
         }
         started = true;
         final boolean msCan = msCanBox.isChecked();
-        connectButton.setEnabled(false);
-        demoButton.setEnabled(false);
-        status.setText(fake ? "Starting demo..." : "Connecting to the adapter...");
+        pythonResult = null;
+        setButtons(false);
+        show(fake ? "Starting the demo…" : "Connecting to the adapter…", true, false, null);
 
         Thread worker = new Thread(new Runnable() {
             @Override
@@ -250,12 +394,22 @@ public class MainActivity extends Activity {
                         return;
                     }
                 }
-                final String message = pythonResult != null ? pythonResult
+                final boolean stopped = pythonResult != null;
+                final String message = stopped ? pythonResult
                         : "Timed out waiting for the dashboard to start.";
                 ui.post(new Runnable() {
                     @Override
                     public void run() {
-                        status.setText(message + "\n\nClose and reopen the app to retry.");
+                        show(friendly(message), false, true, message);
+                        if (stopped) {
+                            // Nothing is left running, so the same screen can retry.
+                            if (bridge != null) {
+                                bridge.shutdown();
+                                bridge = null;
+                            }
+                            started = false;
+                            setButtons(true);
+                        }
                     }
                 });
             }

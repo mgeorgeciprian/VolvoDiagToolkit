@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.util.UUID;
@@ -29,7 +30,9 @@ final class BtBridge extends Thread {
         super("bt-bridge");
         setDaemon(true);
         this.device = device;
-        this.server = new ServerSocket(port, 1, InetAddress.getByName("127.0.0.1"));
+        this.server = new ServerSocket();
+        this.server.setReuseAddress(true);   // a failed connect can be retried at once
+        this.server.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 1);
     }
 
     String lastError() {
