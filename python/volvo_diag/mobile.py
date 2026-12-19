@@ -119,12 +119,21 @@ nav button{flex:1;background:none;border:0;color:var(--muted);padding:9px 2px 8p
 nav svg{width:24px;height:24px;stroke:currentColor;fill:none;stroke-width:1.8;
   stroke-linecap:round;stroke-linejoin:round}
 nav button.on{color:var(--accent)}
+.rec{border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:999px;
+  padding:7px 13px;font:600 13px system-ui,sans-serif;cursor:pointer;white-space:nowrap;
+  display:flex;align-items:center;gap:7px}
+.rec i{width:10px;height:10px;border-radius:50%;background:var(--bad);display:block}
+.rec.on{border-color:var(--bad);color:var(--bad)}
+.rec.on i{border-radius:2px}
+#toast{position:fixed;left:16px;right:16px;bottom:calc(92px + env(safe-area-inset-bottom));z-index:20;
+  max-width:608px;margin:0 auto;background:#223040;border:1px solid var(--line);border-radius:14px;
+  padding:13px 16px;font-size:14px;box-shadow:0 10px 30px -12px #000;word-break:break-word}
 .hide{display:none!important}
 @media (prefers-reduced-motion:reduce){.gauge .arc{transition:none}}
 </style></head>
 <body>
 <div id="app">
-  <header><h1 id="title">Volvo Diag</h1><span class="chip" id="busChip"></span></header>
+  <header><h1 id="title">Volvo Diag</h1><button class="rec hide" id="recBtn"><i></i><span id="recTxt">Record</span></button><span class="chip" id="busChip"></span></header>
 
   <section class="screen on" id="s-home">
     <div class="card status"><span class="dot" id="connDot"></span>
@@ -169,6 +178,7 @@ nav button.on{color:var(--accent)}
   </section>
 </div>
 
+<div id="toast" class="hide" role="status"></div>
 <nav><div class="in">
   <button data-go="home" class="on"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg>Home</button>
   <button data-go="dash"><svg viewBox="0 0 24 24"><path d="M4 16a8 8 0 1 1 16 0"/><path d="M12 16l4-5"/></svg>Dashboard</button>
@@ -204,6 +214,8 @@ let openGroups = new Set();
 let latest = {};               // key -> row
 let pollTimer = null, pollGen = 0;
 let cfgLoaded = false;
+let rec = null;                // {start, cols: Map key -> header, rows: [[ms, {key: value}]]}
+const REC_MAX = 20000;         // samples; about two hours at three per second
 
 async function getJSON(path){
   const r = await fetch(path, {cache:"no-store"});
@@ -346,11 +358,79 @@ async function poll(gen){
     const d = await getJSON("/data");
     if (gen !== pollGen) return;
     for (const row of d.rows || []) latest[row.key] = row;
+    if (rec) sample(d.rows || []);
     if (screen === "dash") paintGauges(); else if (screen === "live") paintLive();
   } catch (e) {
     setConn(false, "Lost the connection", "The app's local server is not answering.");
   }
   pollTimer = setTimeout(() => poll(gen), 350);
+}
+
+/* ---------- log: record what is on screen, save it as CSV ---------- */
+let toastTimer = null;
+function toast(msg){
+  const t = $("toast");
+  t.textContent = msg; t.classList.remove("hide");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.add("hide"), 7000);
+}
+function paintRec(){
+  const btn = $("recBtn");
+  btn.classList.toggle("hide", !(rec || screen === "dash" || screen === "live"));
+  btn.classList.toggle("on", !!rec);
+  if (!rec){ $("recTxt").textContent = "Record"; return; }
+  const s = Math.floor((Date.now() - rec.start) / 1000);
+  $("recTxt").textContent = "Stop " + Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+}
+function sample(rows){
+  const vals = {};
+  let any = false;
+  for (const row of rows){
+    if (!rec.cols.has(row.key))
+      rec.cols.set(row.key, row.name + (row.unit ? " (" + row.unit + ")" : ""));
+    if (row.ok){ vals[row.key] = typeof row.num === "number" ? row.num : row.value; any = true; }
+  }
+  if (any) rec.rows.push([Date.now(), vals]);
+  paintRec();
+  if (rec.rows.length >= REC_MAX) stopRec();
+}
+function csvCell(v){
+  if (v == null) return "";
+  const t = String(v);
+  return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
+}
+function buildCsv(r){
+  const keys = [...r.cols.keys()];
+  const lines = [["time", "elapsed_s", ...keys.map(k => r.cols.get(k))].map(csvCell).join(",")];
+  for (const [ms, vals] of r.rows){
+    lines.push([new Date(ms).toISOString(), ((ms - r.start) / 1000).toFixed(2),
+                ...keys.map(k => vals[k])].map(csvCell).join(","));
+  }
+  return lines.join("\r\n") + "\r\n";
+}
+function startRec(){
+  if (!wantedKeys().length){ toast("Tick the sensors you want to record first."); return; }
+  rec = {start: Date.now(), cols: new Map(), rows: []};
+  paintRec();
+  toast("Recording the values on this screen. Tap Stop to save.");
+}
+function stopRec(){
+  const r = rec; rec = null; paintRec();
+  if (!r.rows.length){ toast("Nothing was recorded."); return; }
+  const d = new Date(r.start), p = n => String(n).padStart(2, "0");
+  const name = "volvo-log-" + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + "-" +
+               p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds()) + ".csv";
+  const csv = buildCsv(r);
+  if (window.Android && window.Android.saveCsv){        // inside the Android app
+    const where = window.Android.saveCsv(name, csv);
+    toast(/^ERR/.test(where) ? "Could not save the log. " + where.slice(4)
+                             : "Saved " + r.rows.length + " samples to " + where);
+  } else {                                              // a normal browser: download it
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([csv], {type: "text/csv"}));
+    a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    toast("Saved " + r.rows.length + " samples as " + name);
+  }
 }
 
 /* ---------- codes ---------- */
@@ -429,6 +509,7 @@ function go(name){
   for (const b of document.querySelectorAll("nav button")) b.classList.toggle("on", b.dataset.go === name);
   $("title").textContent = TITLES[name];
   window.scrollTo(0, 0);
+  paintRec();
   syncSelection();
   if (name === "car" && !cfgLoaded) loadConfig();
 }
@@ -456,6 +537,7 @@ document.addEventListener("click", ev => {
   }
 });
 $("filter").addEventListener("input", buildLive);
+$("recBtn").addEventListener("click", () => rec ? stopRec() : startRec());
 $("scanBtn").addEventListener("click", scanCodes);
 $("cfgBtn").addEventListener("click", loadConfig);
 

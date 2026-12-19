@@ -4,16 +4,21 @@ import android.Manifest;
 import android.app.Activity;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
+import android.content.ContentValues;
 import android.content.pm.PackageManager;
 import android.content.res.AssetManager;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
+import android.net.Uri;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.MediaStore;
 import android.view.View;
 import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -437,9 +442,56 @@ public class MainActivity extends Activity {
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         webView.setWebViewClient(new WebViewClient());
+        // The page only ever comes from this app's own 127.0.0.1 server.
+        webView.addJavascriptInterface(new LogSaver(), "Android");
         webView.setBackgroundColor(BG);
         setContentView(webView);
         webView.loadUrl("http://127.0.0.1:" + HTTP_PORT + "/app");
+    }
+
+    /** Lets the phone page save a recorded log where the Files app can see it. */
+    private final class LogSaver {
+        @JavascriptInterface
+        public String saveCsv(String name, String text) {
+            String safe = String.valueOf(name).replaceAll("[^A-Za-z0-9._-]", "_");
+            try {
+                byte[] data = String.valueOf(text).getBytes("UTF-8");
+                if (Build.VERSION.SDK_INT >= 29) {
+                    ContentValues values = new ContentValues();
+                    values.put(MediaStore.MediaColumns.DISPLAY_NAME, safe);
+                    values.put(MediaStore.MediaColumns.MIME_TYPE, "text/csv");
+                    values.put(MediaStore.MediaColumns.RELATIVE_PATH,
+                            Environment.DIRECTORY_DOWNLOADS + "/VolvoDiag");
+                    Uri uri = getContentResolver().insert(
+                            MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                    if (uri == null) {
+                        return "ERR:Android refused to create the file.";
+                    }
+                    OutputStream out = getContentResolver().openOutputStream(uri);
+                    if (out == null) {
+                        return "ERR:Android refused to open the file.";
+                    }
+                    try {
+                        out.write(data);
+                    } finally {
+                        out.close();
+                    }
+                    return "Downloads/VolvoDiag/" + safe;
+                }
+                File dir = new File(getExternalFilesDir(null), "logs");
+                dir.mkdirs();
+                File file = new File(dir, safe);
+                OutputStream out = new FileOutputStream(file);
+                try {
+                    out.write(data);
+                } finally {
+                    out.close();
+                }
+                return file.getAbsolutePath();
+            } catch (Exception e) {
+                return "ERR:" + e.getMessage();
+            }
+        }
     }
 
     private void copyAssets(String assetPath, File target) throws IOException {
