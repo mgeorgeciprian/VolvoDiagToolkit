@@ -1,6 +1,5 @@
 package io.github.volvodiag;
 
-import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothSocket;
 
@@ -74,10 +73,8 @@ final class BtBridge extends Thread {
     }
 
     private BluetoothSocket connect() throws IOException {
-        BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
-        if (adapter != null) {
-            adapter.cancelDiscovery();
-        }
+        // No cancelDiscovery() here: on Android 12+ it needs BLUETOOTH_SCAN, which
+        // this app does not request (it never scans, it only uses paired devices).
         BluetoothSocket socket = device.createRfcommSocketToServiceRecord(SPP);
         try {
             socket.connect();
