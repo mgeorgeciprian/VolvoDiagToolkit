@@ -47,7 +47,7 @@ header h1{font-size:20px;font-weight:700;margin:0;flex:1;min-width:0;
 .dot.off{background:var(--bad)}
 .status .t{font-weight:600}
 .tile{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;
-  min-height:118px;display:flex;flex-direction:column;justify-content:space-between;
+  min-height:112px;display:flex;flex-direction:column;justify-content:space-between;
   color:var(--text);text-align:left;font:inherit;cursor:pointer}
 .tile:active{background:var(--card2)}
 .tile svg{width:30px;height:30px;stroke:var(--accent);fill:none;stroke-width:1.8;
@@ -65,6 +65,21 @@ header h1{font-size:20px;font-weight:700;margin:0;flex:1;min-width:0;
 .gauge .u{font:500 12px system-ui,sans-serif;fill:var(--muted)}
 .gauge .n{font-size:13px;color:var(--muted);margin-top:2px;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chips{display:flex;gap:8px;overflow-x:auto;margin:0 -16px 12px;padding:0 16px 2px;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chips button{flex:none;border:1px solid var(--line);background:var(--card);color:var(--muted);
+  border-radius:999px;padding:9px 15px;font:600 14px system-ui,sans-serif;cursor:pointer;white-space:nowrap}
+.chips button.on{background:var(--accent-soft);border-color:var(--accent);color:var(--text)}
+.vt{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px 14px 10px;min-width:0}
+.vt .n{font-size:13px;color:var(--muted);line-height:1.3;min-height:34px;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.vt .v{font:700 24px var(--mono);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vt .v small{font:500 12px system-ui,sans-serif;color:var(--muted);margin-left:5px}
+.vt .v.none{font:400 14px/1.3 system-ui,sans-serif;color:var(--dim);white-space:normal;min-height:30px}
+.vt svg{display:block;width:100%;height:26px;margin-top:6px}
+.vt polyline{fill:none;stroke:var(--accent);stroke-width:1.6;vector-effect:non-scaling-stroke}
+.vt .tag{display:inline-block;font:700 10px system-ui,sans-serif;letter-spacing:.06em;color:var(--warn);
+  border:1px solid var(--warn);border-radius:6px;padding:1px 5px;margin-top:6px}
 /* live list */
 input[type=search]{width:100%;background:var(--card);color:var(--text);
   border:1px solid var(--line);border-radius:12px;padding:12px 14px;font:inherit;font-size:16px}
@@ -140,8 +155,12 @@ nav button.on{color:var(--accent)}
       <div><div class="t" id="connTitle">Connecting…</div>
       <div class="muted small" id="connSub"></div></div></div>
     <div class="grid" style="margin-top:12px">
-      <button class="tile" data-go="dash"><svg viewBox="0 0 24 24"><path d="M4 16a8 8 0 1 1 16 0"/><path d="M12 16l4-5"/></svg>
+      <button class="tile" data-go="dash" data-panel="main"><svg viewBox="0 0 24 24"><path d="M4 16a8 8 0 1 1 16 0"/><path d="M12 16l4-5"/></svg>
         <div><b>Dashboard</b><span>Gauges for the essentials</span></div></button>
+      <button class="tile" data-go="dash" data-panel="dpf"><svg viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="8" rx="2"/><path d="M8 8v8M12 8v8M16 8v8"/></svg>
+        <div><b>DPF</b><span>Pressure, temperatures</span></div></button>
+      <button class="tile" data-go="dash" data-panel="turbo"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 5c2 2 2 3 0 5M19 12c-2 2-3 2-5 0M12 19c-2-2-2-3 0-5M5 12c2-2 3-2 5 0"/></svg>
+        <div><b>Turbo &amp; EGR</b><span>Boost, valves, air</span></div></button>
       <button class="tile" data-go="live"><svg viewBox="0 0 24 24"><path d="M3 12h4l2-6 4 12 2-6h6"/></svg>
         <div><b>Live data</b><span id="tileLive">All sensors</span></div></button>
       <button class="tile" data-go="codes"><svg viewBox="0 0 24 24"><path d="M12 3l9 16H3z"/><path d="M12 10v4M12 17v.5"/></svg>
@@ -153,7 +172,11 @@ nav button.on{color:var(--accent)}
   </section>
 
   <section class="screen" id="s-dash">
+    <div class="chips" id="panelChips"></div>
     <div class="grid" id="gauges"></div>
+    <div class="grid hide" id="tiles"></div>
+    <button class="btn ghost hide" id="unvBtn" style="margin-top:12px"></button>
+    <p class="muted small hide" id="panelNote" style="margin:12px 4px 0"></p>
     <div class="card center hide" id="dashEmpty"><div class="big">No gauges on this bus</div>
       <div class="muted">Switch to the 500k bus under Car info.</div></div>
   </section>
@@ -214,6 +237,22 @@ let openGroups = new Set();
 let latest = {};               // key -> row
 let pollTimer = null, pollGen = 0;
 let cfgLoaded = false;
+// Themed pages of the Dashboard. A page takes the engine module's sensors whose
+// category (the part after "ECM \u00b7 ") is listed, plus any extra keys.
+const PANELS = [
+  {id:"main",   name:"Essentials"},
+  {id:"dpf",    name:"DPF",          cats:["DPF & exhaust"]},
+  {id:"turbo",  name:"Turbo & EGR",  cats:["Boost","EGR"], keys:["maf","air_mass_desired","air_mass_per_stroke"]},
+  {id:"engine", name:"Engine & oil", cats:["Engine","Temperatures"]},
+  {id:"fuel",   name:"Fuel",         cats:["Fuel & injection","Fuel system"]},
+  {id:"elec",   name:"Electrical",   cats:["Electrical","Glow & start"]},
+];
+let panel = "main";
+let showUnverified = false;
+let misses = {};               // key -> consecutive polls without an answer
+let dead = new Set();          // sensors this car does not answer; no longer polled
+let hist = {};                 // key -> recent numbers, for the small trend line
+const DEAD_AFTER = 4, HIST_MAX = 90;
 let rec = null;                // {start, cols: Map key -> header, rows: [[ms, {key: value}]]}
 const REC_MAX = 20000;         // samples; about two hours at three per second
 
@@ -260,7 +299,80 @@ async function loadParams(){
   watched = new Set([...watched].filter(k => have.has(k)));
   $("tileLive").textContent = params.length + " sensors on this bus";
   buildGauges();
+  buildPanel();
   buildLive();
+}
+
+/* ---------- themed dashboard pages ---------- */
+const verified = p => /^(verified|experimental)/.test(p.status || "");
+function panelParams(all){
+  const def = PANELS.find(x => x.id === panel);
+  if (!def || !def.cats) return [];
+  const list = params.filter(p => {
+    const cat = String(p.category).split(" \u00b7 ").pop();
+    return (p.ecu === "ECM" && def.cats.includes(cat)) || (def.keys || []).includes(p.key);
+  });
+  list.sort((a, b) => verified(b) - verified(a));
+  return all ? list : list.filter(p => showUnverified || verified(p));
+}
+function buildPanel(){
+  $("panelChips").innerHTML = PANELS.map(x =>
+    `<button data-panel="${x.id}" class="${x.id === panel ? "on" : ""}">${esc(x.name)}</button>`).join("");
+  const main = panel === "main";
+  $("gauges").classList.toggle("hide", !main);
+  $("dashEmpty").classList.toggle("hide", !main || dash.length > 0);
+  $("tiles").classList.toggle("hide", main);
+  const btn = $("unvBtn"), note = $("panelNote");
+  if (main){ btn.classList.add("hide"); note.classList.add("hide"); return; }
+  const all = panelParams(true), list = panelParams(false);
+  const extra = all.filter(p => !verified(p)).length;
+  btn.classList.toggle("hide", extra === 0);
+  btn.textContent = showUnverified ? "Hide unverified sensors" : "Show " + extra + " unverified sensors";
+  note.classList.toggle("hide", list.length > 0 && !showUnverified);
+  note.textContent = !list.length ? "No sensors for this page on the current bus."
+    : "Unverified sensors come from the toolkit's untested definitions: the scaling or meaning " +
+      "can be wrong, and each one slows the readings down.";
+  $("tiles").innerHTML = list.map(p => `
+    <div class="vt" id="t-${esc(p.key)}"><div class="n">${esc(p.name)}</div>
+      <div class="v none">…</div>
+      <svg viewBox="0 0 100 26" preserveAspectRatio="none"><polyline points=""/></svg>
+      ${verified(p) ? "" : '<span class="tag">UNVERIFIED</span>'}</div>`).join("");
+  paintTiles();
+}
+function paintTiles(){
+  for (const p of panelParams(false)){
+    const el = $("t-" + p.key); if (!el) continue;
+    const v = el.querySelector(".v"), row = latest[p.key];
+    if (dead.has(p.key)){ v.className = "v none"; v.textContent = "Not available on this car"; continue; }
+    if (!row){ v.className = "v none"; v.textContent = "…"; continue; }
+    if (!row.ok){ v.className = "v none"; v.textContent = "No answer"; continue; }
+    // A temperature at absolute zero is an input with no sensor behind it.
+    if (row.unit === "\u00b0C" && typeof row.num === "number" && row.num < -200){
+      v.className = "v none"; v.textContent = "No sensor fitted"; continue;
+    }
+    v.className = "v";
+    v.innerHTML = esc(fmt(row.num, row.value)) + (row.unit ? `<small>${esc(row.unit)}</small>` : "");
+    const h = hist[p.key];
+    if (h && h.length > 1){
+      const lo = Math.min(...h), hi = Math.max(...h), span = (hi - lo) || 1;
+      el.querySelector("polyline").setAttribute("points", h.map((y, i) =>
+        (i * 100 / (h.length - 1)).toFixed(1) + "," + (24 - (y - lo) / span * 22).toFixed(1)).join(" "));
+    }
+  }
+}
+function track(rows){
+  for (const row of rows){
+    if (row.ok){
+      misses[row.key] = 0;
+      if (typeof row.num === "number"){
+        const h = hist[row.key] || (hist[row.key] = []);
+        h.push(row.num); if (h.length > HIST_MAX) h.shift();
+      }
+    } else if ((misses[row.key] = (misses[row.key] || 0) + 1) === DEAD_AFTER && screen === "dash" && panel !== "main"){
+      dead.add(row.key);          // stop asking: every miss costs a full timeout
+      syncSelection();
+    }
+  }
 }
 
 /* ---------- gauges ---------- */
@@ -341,7 +453,9 @@ function paintLive(){
 
 /* ---------- polling: only while a screen that shows values is open ---------- */
 function wantedKeys(){
-  if (screen === "dash") return dash.map(g => g.key);
+  if (screen === "dash")
+    return panel === "main" ? dash.map(g => g.key)
+                            : panelParams(false).map(p => p.key).filter(k => !dead.has(k));
   if (screen === "live") return [...watched];
   return [];
 }
@@ -358,8 +472,9 @@ async function poll(gen){
     const d = await getJSON("/data");
     if (gen !== pollGen) return;
     for (const row of d.rows || []) latest[row.key] = row;
+    track(d.rows || []);
     if (rec) sample(d.rows || []);
-    if (screen === "dash") paintGauges(); else if (screen === "live") paintLive();
+    if (screen === "dash"){ paintGauges(); paintTiles(); } else if (screen === "live") paintLive();
   } catch (e) {
     setConn(false, "Lost the connection", "The app's local server is not answering.");
   }
@@ -492,7 +607,7 @@ async function switchBus(id){
     const res = await postJSON("/bus", {id});
     if (!res.ok) alertInline(res.error || "The bus switch failed.");
   } catch (e) { alertInline(String(e)); }
-  latest = {}; cfgLoaded = false;
+  latest = {}; cfgLoaded = false; misses = {}; dead = new Set(); hist = {};
   await loadMeta(); await loadParams();
   $("codesOut").innerHTML = ""; $("scanBtn").textContent = "Scan for fault codes";
   if (screen === "car") loadConfig();
@@ -515,7 +630,15 @@ function go(name){
 }
 document.addEventListener("click", ev => {
   const nav = ev.target.closest("[data-go]");
-  if (nav){ go(nav.dataset.go); return; }
+  if (nav){
+    if (nav.dataset.panel){ panel = nav.dataset.panel; buildPanel(); }
+    go(nav.dataset.go); return;
+  }
+  const chip = ev.target.closest("#panelChips [data-panel]");
+  if (chip){
+    panel = chip.dataset.panel; buildPanel(); syncSelection();
+    chip.scrollIntoView({inline:"center", block:"nearest"}); return;
+  }
   const bus = ev.target.closest("[data-bus]");
   if (bus){ switchBus(bus.dataset.bus); return; }
   const head = ev.target.closest(".ghead");
@@ -537,6 +660,7 @@ document.addEventListener("click", ev => {
   }
 });
 $("filter").addEventListener("input", buildLive);
+$("unvBtn").addEventListener("click", () => { showUnverified = !showUnverified; buildPanel(); syncSelection(); });
 $("recBtn").addEventListener("click", () => rec ? stopRec() : startRec());
 $("scanBtn").addEventListener("click", scanCodes);
 $("cfgBtn").addEventListener("click", loadConfig);

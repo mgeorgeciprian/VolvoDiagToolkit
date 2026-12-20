@@ -226,7 +226,13 @@ public class MainActivity extends Activity {
         statusCard.setVisibility(View.GONE);
         root.addView(statusCard, block(20));
 
-        root.addView(text("Do not use while driving.", 12, MUTED), block(20));
+        String version = "";
+        try {
+            version = "Version " + getPackageManager()
+                    .getPackageInfo(getPackageName(), 0).versionName + "  ·  ";
+        } catch (PackageManager.NameNotFoundException ignored) {
+        }
+        root.addView(text(version + "Do not use while driving.", 12, MUTED), block(20));
         return scroll;
     }
 
