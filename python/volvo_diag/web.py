@@ -69,6 +69,12 @@ class Backend(ABC):
         unsupported."""
         return {"error": "the sensor check is not available on this transport"}
 
+    def observed(self) -> dict:
+        """{bus, rows:[{key, verdict}]}: sensor-check verdicts from a reference
+        car, shipped with the definitions (observed/<bus>.csv). Empty rows if
+        there is none."""
+        return {"bus": "", "rows": []}
+
     def last_stats(self) -> dict:
         """Stats from the most recent read_selected cycle: {cycle_ms, rate,
         selected, timeouts}. Empty if the backend doesn't track them."""
@@ -940,6 +946,11 @@ def make_server(backend: Backend, interval: float = 0.5,
             elif path == "/config":
                 try:
                     self._json(backend.read_config())
+                except Exception as exc:  # noqa: BLE001
+                    self._json({"error": f"{type(exc).__name__}: {exc}"})
+            elif path == "/observed":
+                try:
+                    self._json(backend.observed())
                 except Exception as exc:  # noqa: BLE001
                     self._json({"error": f"{type(exc).__name__}: {exc}"})
             elif path == "/check":

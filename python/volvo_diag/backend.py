@@ -237,6 +237,24 @@ class VolvoBackend:
                 except Exception:  # noqa: BLE001
                     pass
 
+    def observed(self) -> dict:
+        """Verdicts of a reference car's sensor check for the current bus, from
+        observed/<bus>.csv under the definitions directory (comment lines start
+        with #). Only keys that are still defined are returned."""
+        import csv
+        from pathlib import Path
+
+        root = Path(getattr(self.args, "definitions", None) or pdb.default_path())
+        known = {p.key for p in self._bus_params()}
+        rows = []
+        for path in sorted(root.rglob(f"observed/{self._bus}.csv")) if root.is_dir() else []:
+            with open(path, newline="", encoding="utf-8") as handle:
+                lines = [line for line in handle if not line.startswith("#")]
+            for row in csv.DictReader(lines):
+                if row.get("key") in known and row.get("verdict"):
+                    rows.append({"key": row["key"], "verdict": row["verdict"]})
+        return {"bus": self._bus, "rows": rows}
+
     def check_params(self, offset: int, count: int) -> dict:
         """The CLI's `verify` sweep, one slice at a time (read-only)."""
         from . import discover

@@ -290,22 +290,28 @@ try { picked = JSON.parse(localStorage.getItem("vd.picked") || "{}") || {}; } ca
 let checked = {};
 // ("vd.checked" from 0.7.0 is ignored: that sweep lost every second answer.)
 try { checked = JSON.parse(localStorage.getItem("vd.checked2") || "{}") || {}; } catch (e) { checked = {}; }
-function verdictOf(key){
+// Verdicts of a reference car shipped with the definitions: used until this
+// phone has run its own check on the current bus.
+let baseline = [];
+function verdictRows(){
   const c = checked[meta.current_bus];
-  const row = c && c.rows.find(r => r.key === key);
+  return c ? c.rows : baseline;
+}
+function verdictOf(key){
+  const row = verdictRows().find(r => r.key === key);
   return row ? row.verdict : "";
 }
-/* Sensors the check found silent or not fitted are not polled at all. */
+/* Sensors found silent, not fitted or unreadable are not polled at all. */
 function seedDead(){
-  const c = checked[meta.current_bus];
-  for (const r of (c ? c.rows : []))
-    if (r.verdict === "no-answer" || r.verdict === "absent") dead.add(r.key);
+  for (const r of verdictRows())
+    if (r.verdict !== "answered") dead.add(r.key);
 }
 function verdictTag(p){
   const v = verdictOf(p.key);
   if (v === "answered") return verified(p) ? "" : '<span class="tag ok">ANSWERS</span>';
   if (v === "absent") return '<span class="tag no">NOT FITTED</span>';
   if (v === "no-answer") return '<span class="tag no">NO ANSWER</span>';
+  if (v === "error") return '<span class="tag no">UNREADABLE</span>';
   return verified(p) ? "" : '<span class="tag">UNVERIFIED</span>';
 }
 function savePicked(){ try { localStorage.setItem("vd.picked", JSON.stringify(picked)); } catch (e) {} }
@@ -350,6 +356,7 @@ async function loadMeta(){
 async function loadParams(){
   const res = await getJSON("/params");
   params = res.params || [];
+  try { baseline = (await getJSON("/observed")).rows || []; } catch (e) { baseline = []; }
   const have = new Set(params.map(p => p.key));
   dash = [];
   for (const [keys, name, min, max] of GAUGES){
@@ -685,7 +692,11 @@ function paintCheck(){
   $("chkSave").classList.toggle("hide", !c);
   $("chkBar").classList.add("hide");
   $("chkBtn").textContent = c ? "Check again" : "Check all sensors";
-  if (!c){ $("chkState").textContent = ""; return; }
+  if (!c){
+    $("chkState").textContent = baseline.length
+      ? "Not run on this phone yet. Using the results of a reference 1.6D until you do." : "";
+    return;
+  }
   const n = v => c.rows.filter(r => r.verdict === v).length;
   const fresh = c.rows.filter(r => r.verdict === "answered" && !/^(verified|experimental)/.test(r.status)).length;
   $("chkState").innerHTML = `Last check ${esc(new Date(c.when).toLocaleString())}: ` +
