@@ -282,7 +282,8 @@ try { picked = JSON.parse(localStorage.getItem("vd.picked") || "{}") || {}; } ca
 // What the sensor check found on this car: bus id -> {when, rows:[...]}.
 // Kept on the phone, so later versions of the app still know it.
 let checked = {};
-try { checked = JSON.parse(localStorage.getItem("vd.checked") || "{}") || {}; } catch (e) { checked = {}; }
+// ("vd.checked" from 0.7.0 is ignored: that sweep lost every second answer.)
+try { checked = JSON.parse(localStorage.getItem("vd.checked2") || "{}") || {}; } catch (e) { checked = {}; }
 function verdictOf(key){
   const c = checked[meta.current_bus];
   const row = c && c.rows.find(r => r.key === key);
@@ -692,7 +693,7 @@ async function runCheck(){
                $("chkBar").classList.add("hide"); $("chkBtn").textContent = "Check all sensors"; return; }
   if (stopCheck && rows.length < total){ toast("Check stopped; nothing was saved."); paintCheck(); return; }
   checked[bus] = {bus, when: Date.now(), rows};
-  try { localStorage.setItem("vd.checked", JSON.stringify(checked)); } catch (e) {}
+  try { localStorage.setItem("vd.checked2", JSON.stringify(checked)); } catch (e) {}
   dead = new Set(); misses = {}; seedDead();
   buildPanel(); paintCheck(); saveCheck(); syncSelection();
 }

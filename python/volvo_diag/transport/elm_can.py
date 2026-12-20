@@ -125,6 +125,9 @@ class ElmCanLink(CanLink):
         self._own = serial is None
         self._header = None
         self._opened = False
+        # True while the adapter may still be listening for more answers to the
+        # last request, i.e. its ">" prompt has not been seen yet.
+        self._busy = False
 
     def describe(self) -> str:
         return f"ELM327 raw CAN {self.port}" + (" (MS-CAN pins 3/11)" if self.ms_can else "")
@@ -167,16 +170,35 @@ class ElmCanLink(CanLink):
         buf = bytearray()
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            chunk = self._ser.read(64)
+            # pyserial's read(n) waits for n bytes or the port timeout, so a big
+            # fixed read sits out that whole timeout after the prompt is already
+            # there. Where the port says what is waiting, take just that.
+            waiting = getattr(self._ser, "in_waiting", None)
+            chunk = self._ser.read(64 if waiting is None else max(1, min(waiting, 256)))
             if chunk:
                 buf += chunk
                 if b">" in buf:
+                    self._busy = False
                     break
         return bytes(buf).decode("latin-1")
 
+    def _settle(self) -> None:
+        """Wait for the prompt of the previous request before sending anything.
+
+        After a request an ELM327 keeps listening for more answers until its own
+        timeout, and only then prints ">". Anything sent in that window does not
+        queue: it aborts the listen ("STOPPED") and is thrown away, so the next
+        request would get no answer. Seen on a car as every second read timing
+        out."""
+        if self._busy:
+            self._read_until_prompt(1.0)
+            self._busy = False
+
     def _cmd(self, cmd: str, timeout: float = 2.0) -> str:
+        self._settle()
         self._ser.reset_input_buffer()
         self._ser.write((cmd + "\r").encode())
+        self._busy = True
         return self._read_until_prompt(timeout)
 
     def send(self, can_id: int, data: bytes, extended: bool = True) -> None:
@@ -190,8 +212,10 @@ class ElmCanLink(CanLink):
             self._expect_ok(f"ATCP{cp:02X}")
             self._expect_ok(f"ATSH{hdr}")
             self._header = (cp, hdr)
+        self._settle()
         self._ser.reset_input_buffer()
         self._ser.write((data.hex().upper() + "\r").encode())  # response read in receive()
+        self._busy = True
 
     def receive(self, timeout: float):
         if not self._opened:

@@ -251,12 +251,18 @@ class VolvoBackend:
         for p in params[offset:offset + count]:
             group = p.group or default_group
             raw_hex, value = "", ""
-            try:
-                # One-off sweep, so wait longer than the live poll does before
-                # calling an id unanswered.
-                raw = self._ecm.read_identifier(p.identifier, group,
-                                                max(read_timeout(p.status), 0.4))
-            except TransportError:
+            raw = None
+            # One-off sweep, so wait longer than the live poll does, and ask a
+            # second time before calling an id unanswered: the verdict decides
+            # whether the app keeps polling this sensor at all.
+            for _attempt in range(2):
+                try:
+                    raw = self._ecm.read_identifier(p.identifier, group,
+                                                    max(read_timeout(p.status), 0.4))
+                    break
+                except TransportError:
+                    continue
+            if raw is None:
                 verdict = "no-answer"
             else:
                 raw_hex = raw.hex().upper()

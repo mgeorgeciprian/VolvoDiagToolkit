@@ -144,3 +144,66 @@ class SocketUrlTest(unittest.TestCase):
         finally:
             port.close()
             srv.close()
+
+
+class ListeningElm(FakeElm):
+    """An ELM327 as it behaves on a car: after a request it prints the answer at
+    once but keeps listening `listen` seconds before the ">" prompt, and a
+    command that arrives in that window is discarded with STOPPED."""
+
+    def __init__(self, listen=0.15):
+        super().__init__()
+        self.listen = listen
+        self._prompt_at = None
+        self.dropped = 0
+
+    def _release(self):
+        import time
+        if self._prompt_at is not None and time.monotonic() >= self._prompt_at:
+            self._out += b"\r>"
+            self._prompt_at = None
+
+    def reset_input_buffer(self):
+        self._release()
+        self._out.clear()
+
+    def write(self, data):
+        import time
+        self._release()
+        cmd = data.decode("latin-1").strip().upper()
+        if self._prompt_at is not None:            # still listening: abort, drop it
+            self.dropped += 1
+            self._prompt_at = None
+            self._out += b"STOPPED\r\r>"
+            return
+        if cmd == "CD11A60005010000":
+            self.sent.append(cmd)
+            self._out += b"00 40 00 21 CE 11 E6 00 05 0B 76\r"
+            self._prompt_at = time.monotonic() + self.listen
+        else:
+            super().write(data)
+
+    @property
+    def in_waiting(self):
+        self._release()
+        return len(self._out)
+
+    def read(self, n):
+        import time
+        self._release()
+        if not self._out:
+            time.sleep(0.005)
+        return super().read(n)
+
+
+class PromptSyncTest(unittest.TestCase):
+    def test_back_to_back_reads_wait_for_the_prompt(self):
+        """A read that returns before the adapter's prompt must not make the next
+        request land in the listen window (which silently drops it)."""
+        elm = ListeningElm(listen=0.15)
+        link = ElmCanLink("fake", serial=elm)
+        link.open()
+        ecm = VolvoEcm(link, group=0x11, timeout=0.05)   # shorter than the listen
+        for _ in range(5):
+            self.assertEqual(ecm.read_identifier(0x0005), bytes.fromhex("0B76"))
+        self.assertEqual(elm.dropped, 0)
