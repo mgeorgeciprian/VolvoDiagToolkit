@@ -150,6 +150,10 @@ nav button.on{color:var(--accent)}
 #sheet{position:fixed;inset:0;z-index:30;background:var(--bg);display:flex;flex-direction:column}
 #sheet .top{padding:calc(14px + env(safe-area-inset-top)) 16px 12px;border-bottom:1px solid var(--line)}
 #sheet .top h2{margin:0 0 4px;font-size:19px}
+#sheet .pair{display:flex;align-items:center;gap:8px;margin-top:10px}
+#sheet .pair button{border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:999px;
+  padding:8px 14px;font:600 13px system-ui,sans-serif;cursor:pointer}
+#sheet .pair span{margin-left:auto}
 #sheet .list{flex:1;overflow-y:auto;padding:0 0 12px;-webkit-overflow-scrolling:touch}
 #sheet .sec{padding:16px 16px 6px;position:sticky;top:0;background:var(--bg)}
 #sheet .row{border-top:0;border-bottom:1px solid var(--line)}
@@ -225,7 +229,9 @@ nav button.on{color:var(--accent)}
 <div id="sheet" class="hide" role="dialog" aria-modal="true">
   <div class="top"><h2 id="sheetTitle"></h2>
     <div class="muted small" id="sheetSub"></div>
-    <input type="search" id="sheetFilter" placeholder="Search sensors" autocomplete="off" style="margin-top:12px"></div>
+    <input type="search" id="sheetFilter" placeholder="Search sensors" autocomplete="off" style="margin-top:12px">
+    <div class="pair"><button id="sheetAll">Select all</button><button id="sheetNone">Clear</button>
+      <span class="muted small" id="sheetCount"></span></div></div>
   <div class="list" id="sheetList"></div>
   <div class="bottom"><button class="btn" id="sheetDone">Done</button></div>
 </div>
@@ -425,6 +431,22 @@ function buildSheet(){
       ${verdictTag(p)}</div>`;
   }
   $("sheetList").innerHTML = html || `<div class="center muted">No sensor matches.</div>`;
+  paintSheetCount();
+}
+function paintSheetCount(){
+  const n = (picked[panelDef().id] || []).length;
+  $("sheetCount").textContent = n + " selected" + (n > 12 ? " · slow refresh" : "");
+}
+/* Select or clear every sensor currently listed (the search narrows the list). */
+function sheetBulk(on){
+  const def = panelDef(), chosen = new Set(picked[def.id] || []);
+  for (const row of document.querySelectorAll("#sheetList [data-pick]")){
+    const key = row.dataset.pick;
+    if (on){ chosen.add(key); dead.delete(key); misses[key] = 0; } else chosen.delete(key);
+    row.classList.toggle("sel", on);
+  }
+  picked[def.id] = [...chosen];
+  paintSheetCount();
 }
 function closeSheet(){
   $("sheet").classList.add("hide");
@@ -798,6 +820,7 @@ document.addEventListener("click", ev => {
     const i = chosen.indexOf(key);
     if (i >= 0) chosen.splice(i, 1); else { chosen.push(key); dead.delete(key); misses[key] = 0; }
     pick.classList.toggle("sel", i < 0);
+    paintSheetCount();
     return;
   }
   const head = ev.target.closest(".ghead");
@@ -823,6 +846,8 @@ $("chkBtn").addEventListener("click", runCheck);
 $("chkSave").addEventListener("click", saveCheck);
 $("pickBtn").addEventListener("click", openSheet);
 $("sheetDone").addEventListener("click", closeSheet);
+$("sheetAll").addEventListener("click", () => sheetBulk(true));
+$("sheetNone").addEventListener("click", () => sheetBulk(false));
 $("sheetFilter").addEventListener("input", buildSheet);
 $("recBtn").addEventListener("click", () => rec ? stopRec() : startRec());
 $("scanBtn").addEventListener("click", scanCodes);
