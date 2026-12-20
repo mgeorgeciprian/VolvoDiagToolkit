@@ -76,6 +76,7 @@ header h1{font-size:20px;font-weight:700;margin:0;flex:1;min-width:0;
 .vt .v{font:700 24px var(--mono);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .vt .v small{font:500 12px system-ui,sans-serif;color:var(--muted);margin-left:5px}
 .vt .v.none{font:400 14px/1.3 system-ui,sans-serif;color:var(--dim);white-space:normal;min-height:30px}
+.vt .v.old{opacity:.4}
 .vt svg{display:block;width:100%;height:26px;margin-top:6px}
 .vt polyline{fill:none;stroke:var(--accent);stroke-width:1.6;vector-effect:non-scaling-stroke}
 .vt .tag{display:inline-block;font:700 10px system-ui,sans-serif;letter-spacing:.06em;color:var(--warn);
@@ -470,7 +471,7 @@ function paintTiles(){
     if (row.unit === "\u00b0C" && typeof row.num === "number" && row.num < -200){
       v.className = "v none"; v.textContent = "No sensor fitted"; continue;
     }
-    v.className = "v";
+    v.className = "v" + (row.age > 5 ? " old" : "");
     v.innerHTML = esc(fmt(row.num, row.value)) + (row.unit ? `<small>${esc(row.unit)}</small>` : "");
     const h = hist[p.key];
     if (h && h.length > 1){
@@ -484,7 +485,7 @@ function track(rows){
   for (const row of rows){
     if (row.ok){
       misses[row.key] = 0;
-      if (typeof row.num === "number"){
+      if (typeof row.num === "number" && !(row.age > 0)){
         const h = hist[row.key] || (hist[row.key] = []);
         h.push(row.num); if (h.length > HIST_MAX) h.shift();
       }
@@ -523,7 +524,7 @@ function paintGauges(){
     const el = $("g-" + g.key); if (!el) continue;
     const row = latest[g.key];
     const ok = row && row.ok && typeof row.num === "number";
-    el.classList.toggle("stale", !ok);
+    el.classList.toggle("stale", !ok || row.age > 5);
     el.querySelector(".v").textContent = ok ? fmt(row.num) : "–";
     el.querySelector(".u").textContent = row ? (row.unit || "") : "";
     const frac = ok ? Math.min(1, Math.max(0, (row.num - g.min) / (g.max - g.min))) : 0;
@@ -624,7 +625,9 @@ function sample(rows){
   for (const row of rows){
     if (!rec.cols.has(row.key))
       rec.cols.set(row.key, row.name + (row.unit ? " (" + row.unit + ")" : ""));
-    if (row.ok){ vals[row.key] = typeof row.num === "number" ? row.num : row.value; any = true; }
+    // Only values read in this cycle: the server also hands back cached ones
+    // (with their age) for sensors it did not get to, and those are not samples.
+    if (row.ok && !(row.age > 0)){ vals[row.key] = typeof row.num === "number" ? row.num : row.value; any = true; }
   }
   if (any) rec.rows.push([Date.now(), vals]);
   paintRec();

@@ -116,8 +116,14 @@ def _is_ok(reply: str) -> bool:
 
 class ElmCanLink(CanLink):
     def __init__(self, port: str = "/dev/rfcomm0", *, baud: int = 38400,
-                 extended: bool = True, serial=None, ms_can: bool = False) -> None:
+                 extended: bool = True, serial=None, ms_can: bool = False,
+                 fast: bool = False) -> None:
         self.port = port
+        # EXPERIMENTAL, unverified on a car: tell the adapter that one answer is
+        # expected (a trailing "1" after the request, ELM327 v1.3+), so it prints
+        # the prompt at once instead of listening out its timeout. Turns itself
+        # off for the session the first time the adapter answers "?".
+        self.fast = fast
         self.ms_can = ms_can
         self.baud = baud
         self.extended = extended
@@ -201,7 +207,8 @@ class ElmCanLink(CanLink):
         self._busy = True
         return self._read_until_prompt(timeout)
 
-    def send(self, can_id: int, data: bytes, extended: bool = True) -> None:
+    def send(self, can_id: int, data: bytes, extended: bool = True,
+             single: bool = False) -> None:
         if not self._opened:
             raise TransportError("link is not open")
         cp, hdr = (can_id >> 24) & 0xFF, f"{can_id & 0xFFFFFF:06X}"
@@ -214,13 +221,21 @@ class ElmCanLink(CanLink):
             self._header = (cp, hdr)
         self._settle()
         self._ser.reset_input_buffer()
-        self._ser.write((data.hex().upper() + "\r").encode())  # response read in receive()
+        tail = "1" if (single and self.fast) else ""
+        self._fast_sent = bool(tail)
+        self._ser.write((data.hex().upper() + tail + "\r").encode())  # read in receive()
         self._busy = True
+
+    def send_single(self, can_id: int, data: bytes, extended: bool = True) -> None:
+        """send() for a request whose answer is a single frame."""
+        self.send(can_id, data, extended, single=True)
 
     def receive(self, timeout: float):
         if not self._opened:
             raise TransportError("link is not open")
         text = self._read_until_prompt(timeout)
+        if getattr(self, "_fast_sent", False) and "?" in text:
+            self.fast = False      # this adapter has no response-count digit
         for line in text.replace(">", "\n").splitlines():
             line = line.strip()
             up = line.upper().replace(" ", "")

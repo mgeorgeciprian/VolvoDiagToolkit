@@ -67,7 +67,10 @@ class VolvoEcm:
         header, group, service and echoed identifier are stripped)."""
         bank = self.group if group is None else group
         request = volvo.build_read(identifier, bank)
-        self.link.send(volvo.REQUEST_CAN_ID, request)
+        # Only the first matching frame is used below, so a link that can stop
+        # listening after one answer (ELM fast mode) may do so.
+        send = getattr(self.link, "send_single", None) or self.link.send
+        send(volvo.REQUEST_CAN_ID, request)
 
         deadline = time.monotonic() + (self.timeout if timeout is None else timeout)
         while True:

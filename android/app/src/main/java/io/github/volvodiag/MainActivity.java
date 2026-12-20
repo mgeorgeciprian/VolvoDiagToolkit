@@ -59,6 +59,7 @@ public class MainActivity extends Activity {
     private final List<BluetoothDevice> devices = new ArrayList<BluetoothDevice>();
     private Spinner deviceSpinner;
     private CheckBox msCanBox;
+    private CheckBox fastBox;
     private Button connectButton;
     private Button demoButton;
     private TextView status;
@@ -186,6 +187,13 @@ public class MainActivity extends Activity {
         optionCard.addView(msCanBox, block(6));
         optionCard.addView(text("Experimental. Needs an adapter with MS-CAN, such as the "
                 + "vLinker MS. Leave off for the first connection.", 13, MUTED), block(2));
+        fastBox = new CheckBox(this);
+        fastBox.setText("Fast reads");
+        fastBox.setTextColor(TEXT);
+        fastBox.setTextSize(15);
+        optionCard.addView(fastBox, block(12));
+        optionCard.addView(text("Experimental. Several times faster if the adapter supports "
+                + "it; turn it off if values stop updating.", 13, MUTED), block(2));
         root.addView(optionCard, block(12));
 
         connectButton = button("Connect to car", true);
@@ -349,6 +357,7 @@ public class MainActivity extends Activity {
         }
         started = true;
         final boolean msCan = msCanBox.isChecked();
+        final boolean fast = fastBox.isChecked();
         pythonResult = null;
         setButtons(false);
         show(fake ? "Starting the demo…" : "Connecting to the adapter…", true, false, null);
@@ -368,7 +377,7 @@ public class MainActivity extends Activity {
                     }
                     PyObject out = Python.getInstance().getModule("android_main").callAttr(
                             "start", getFilesDir().getAbsolutePath(), fake,
-                            HTTP_PORT, BRIDGE_PORT, msCan);
+                            HTTP_PORT, BRIDGE_PORT, msCan, fast);
                     result = out == null ? "" : out.toString();
                 } catch (Throwable t) {
                     result = String.valueOf(t);

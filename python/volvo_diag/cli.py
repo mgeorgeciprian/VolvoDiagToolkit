@@ -1211,6 +1211,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--elm-ms-can", action="store_true",
                         help="EXPERIMENTAL: offer the 125k low-speed bus over an ELM-type "
                              "adapter that has MS-CAN on OBD pins 3/11 (vLinker MS, OBDLink MX)")
+    parser.add_argument("--elm-fast", action="store_true",
+                        help="EXPERIMENTAL: ask the ELM adapter to stop listening after one "
+                             "answer (much faster polling; falls back if unsupported)")
     parser.add_argument("--ecu", default="ECM")
     parser.add_argument("--definitions", help="YAML file or directory (default: definitions/)")
     parser.add_argument("--profile", help="vehicle profile id to load (see `profiles`); "

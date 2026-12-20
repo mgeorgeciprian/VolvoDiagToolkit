@@ -32,18 +32,20 @@ class _Tee(io.TextIOBase):
             pass
 
 
-def build_argv(files_dir, fake, http_port, bridge_port, ms_can):
+def build_argv(files_dir, fake, http_port, bridge_port, ms_can, fast=False):
     argv = ["--definitions", os.path.join(files_dir, "definitions", "volvo")]
     if fake:
         return argv + ["serve", "--fake", "--host", "127.0.0.1", "--port", str(http_port)]
     argv += ["--transport", "elm"]
     if ms_can:
         argv.append("--elm-ms-can")
+    if fast:
+        argv.append("--elm-fast")
     return argv + ["serve", "--host", "127.0.0.1", "--port", str(http_port),
                    "--elm-port", "socket://127.0.0.1:%d" % bridge_port]
 
 
-def start(files_dir, fake, http_port, bridge_port, ms_can):
+def start(files_dir, fake, http_port, bridge_port, ms_can, fast=False):
     from volvo_diag import cli
 
     # config-cem.yaml and the DTC catalogue are looked up relative to the cwd
@@ -53,7 +55,7 @@ def start(files_dir, fake, http_port, bridge_port, ms_can):
     sys.stderr = tee
     try:
         code = cli.main(build_argv(files_dir, bool(fake), int(http_port),
-                                   int(bridge_port), bool(ms_can)))
+                                   int(bridge_port), bool(ms_can), bool(fast)))
     except SystemExit as exc:
         code = exc.code
     except Exception:  # noqa: BLE001

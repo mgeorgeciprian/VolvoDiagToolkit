@@ -207,3 +207,51 @@ class PromptSyncTest(unittest.TestCase):
         for _ in range(5):
             self.assertEqual(ecm.read_identifier(0x0005), bytes.fromhex("0B76"))
         self.assertEqual(elm.dropped, 0)
+
+
+class FastElm(FakeElm):
+    """Understands the response-count digit: answers and prompts at once."""
+
+    def write(self, data):
+        cmd = data.decode("latin-1").strip().upper()
+        if cmd == "CD11A600050100001":
+            self.sent.append(cmd)
+            self._out += b"00 40 00 21 CE 11 E6 00 05 0B 76\r\r>"
+        else:
+            super().write(data)
+
+
+class NoCountElm(FakeElm):
+    """A clone without the response-count digit: an odd-length request is "?"."""
+
+    def write(self, data):
+        cmd = data.decode("latin-1").strip().upper()
+        if cmd.startswith("CD") and len(cmd) % 2:
+            self.sent.append(cmd)
+            self._out += b"?\r\r>"
+        else:
+            super().write(data)
+
+
+class FastModeTest(unittest.TestCase):
+    def test_fast_mode_adds_the_response_count(self):
+        link = ElmCanLink("fake", serial=FastElm(), fast=True)
+        link.open()
+        ecm = VolvoEcm(link, group=0x11, timeout=0.3)
+        self.assertEqual(ecm.read_identifier(0x0005), bytes.fromhex("0B76"))
+        self.assertIn("CD11A600050100001", link._ser.sent)
+
+    def test_fast_mode_turns_itself_off_when_rejected(self):
+        link = ElmCanLink("fake", serial=NoCountElm(), fast=True)
+        link.open()
+        ecm = VolvoEcm(link, group=0x11, timeout=0.1)
+        with self.assertRaises(TransportError):
+            ecm.read_identifier(0x0005)          # the rejected request is a miss
+        self.assertFalse(link.fast)
+        self.assertEqual(ecm.read_identifier(0x0005), bytes.fromhex("0B76"))
+
+    def test_default_sends_plain_requests(self):
+        link = ElmCanLink("fake", serial=FakeElm())
+        link.open()
+        VolvoEcm(link, group=0x11, timeout=0.3).read_identifier(0x0005)
+        self.assertIn("CD11A60005010000", link._ser.sent)

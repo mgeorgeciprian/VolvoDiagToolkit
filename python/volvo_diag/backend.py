@@ -57,8 +57,14 @@ class VolvoBackend:
         # The live poll (fast/slow lanes, back-off, cache, stats) lives in the
         # shared PollScheduler; the read callback resolves self._ecm lazily so it
         # keeps working across a bus switch (which reopens the link).
+        # Over a Bluetooth ELM327 an answer takes longer than the 0.1 s the live
+        # poll allows a trusted id on a wired link; too tight a wait reads as a
+        # miss, three misses back the id off, and its value then sits stale.
+        # A longer wait costs nothing when the answer comes: the read returns
+        # at the adapter's prompt.
+        floor = 0.35 if getattr(args, "transport", "") == "elm" else 0.0
         self._poller = PollScheduler(
-            lambda p, timeout: self._ecm.read(p, timeout=timeout))
+            lambda p, timeout: self._ecm.read(p, timeout=max(timeout, floor)))
         self._open()
 
     def _open(self) -> None:
@@ -72,7 +78,7 @@ class VolvoBackend:
             # (--elm-ms-can): only adapters wired to OBD pins 3/11 can do it.
             ms_can = self.db.bus(self._bus).baudrate == 125000
             link = ElmCanLink(elm_port, baud=getattr(self.args, "elm_baud", 38400),
-                              ms_can=ms_can)
+                              ms_can=ms_can, fast=getattr(self.args, "elm_fast", False))
             link.open()   # closes its own serial port if the adapter setup fails
             self._link = link
             self._ecm = VolvoEcm(self._link, group=group, timeout=1.0)  # ELM is slower
