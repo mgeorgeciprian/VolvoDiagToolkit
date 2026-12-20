@@ -143,6 +143,10 @@ nav button.on{color:var(--accent)}
 #toast{position:fixed;left:16px;right:16px;bottom:calc(92px + env(safe-area-inset-bottom));z-index:20;
   max-width:608px;margin:0 auto;background:#223040;border:1px solid var(--line);border-radius:14px;
   padding:13px 16px;font-size:14px;box-shadow:0 10px 30px -12px #000;word-break:break-word}
+.bar{height:8px;border-radius:4px;background:var(--line);margin-top:10px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s}
+.vt .tag.ok,#sheet .row .tag.ok{color:var(--ok);border-color:var(--ok)}
+.vt .tag.no,#sheet .row .tag.no{color:var(--muted);border-color:var(--dim)}
 #sheet{position:fixed;inset:0;z-index:30;background:var(--bg);display:flex;flex-direction:column}
 #sheet .top{padding:calc(14px + env(safe-area-inset-top)) 16px 12px;border-bottom:1px solid var(--line)}
 #sheet .top h2{margin:0 0 4px;font-size:19px}
@@ -207,6 +211,14 @@ nav button.on{color:var(--accent)}
     <div class="card"><div class="lbl">Identity</div><div id="ident" style="margin-top:6px"></div></div>
     <div class="card"><div class="lbl">Configuration</div><div id="conf" style="margin-top:6px"></div></div>
     <button class="btn ghost" id="cfgBtn">Read again</button>
+    <div class="card"><div class="lbl">Sensor check</div>
+      <div class="small muted" style="margin-top:8px">Reads every sensor the toolkit knows for this bus
+        once and notes which ones this car answers. Read-only. Engine running, car parked;
+        it takes a few minutes.</div>
+      <div id="chkState" class="small" style="margin-top:10px"></div>
+      <div class="bar hide" id="chkBar"><i></i></div>
+      <button class="btn" id="chkBtn" style="margin-top:12px">Check all sensors</button>
+      <button class="btn ghost hide" id="chkSave" style="margin-top:10px">Save the report again</button></div>
   </section>
 </div>
 
@@ -267,6 +279,28 @@ const PANELS = [
 let panel = "main";
 let picked = {};               // page id -> chosen sensor keys (absent: the verified ones)
 try { picked = JSON.parse(localStorage.getItem("vd.picked") || "{}") || {}; } catch (e) { picked = {}; }
+// What the sensor check found on this car: bus id -> {when, rows:[...]}.
+// Kept on the phone, so later versions of the app still know it.
+let checked = {};
+try { checked = JSON.parse(localStorage.getItem("vd.checked") || "{}") || {}; } catch (e) { checked = {}; }
+function verdictOf(key){
+  const c = checked[meta.current_bus];
+  const row = c && c.rows.find(r => r.key === key);
+  return row ? row.verdict : "";
+}
+/* Sensors the check found silent or not fitted are not polled at all. */
+function seedDead(){
+  const c = checked[meta.current_bus];
+  for (const r of (c ? c.rows : []))
+    if (r.verdict === "no-answer" || r.verdict === "absent") dead.add(r.key);
+}
+function verdictTag(p){
+  const v = verdictOf(p.key);
+  if (v === "answered") return verified(p) ? "" : '<span class="tag ok">ANSWERS</span>';
+  if (v === "absent") return '<span class="tag no">NOT FITTED</span>';
+  if (v === "no-answer") return '<span class="tag no">NO ANSWER</span>';
+  return verified(p) ? "" : '<span class="tag">UNVERIFIED</span>';
+}
 function savePicked(){ try { localStorage.setItem("vd.picked", JSON.stringify(picked)); } catch (e) {} }
 let misses = {};               // key -> consecutive polls without an answer
 let dead = new Set();          // sensors this car does not answer; no longer polled
@@ -317,9 +351,11 @@ async function loadParams(){
   }
   watched = new Set([...watched].filter(k => have.has(k)));
   $("tileLive").textContent = params.length + " sensors on this bus";
+  seedDead();
   buildGauges();
   buildPanel();
   buildLive();
+  paintCheck();
 }
 
 /* ---------- themed dashboard pages ---------- */
@@ -333,7 +369,9 @@ function panelParams(all){
     const cat = String(p.category).split(" \u00b7 ").pop();
     return (p.ecu === "ECM" && def.cats.includes(cat)) || (def.keys || []).includes(p.key);
   });
-  if (!def.any) list.sort((a, b) => verified(b) - verified(a));
+  const rank = p => verified(p) ? 0 : verdictOf(p.key) === "answered" ? 1
+                  : (verdictOf(p.key) ? 3 : 2);
+  if (!def.any) list.sort((a, b) => rank(a) - rank(b));
   if (all) return list;
   const chosen = picked[def.id];
   return chosen ? list.filter(p => chosen.includes(p.key))
@@ -359,7 +397,7 @@ function buildPanel(){
     <div class="vt" id="t-${esc(p.key)}"><div class="n">${esc(p.name)}</div>
       <div class="v none">…</div>
       <svg viewBox="0 0 100 26" preserveAspectRatio="none"><polyline points=""/></svg>
-      ${verified(p) ? "" : '<span class="tag">UNVERIFIED</span>'}</div>`).join("");
+      ${verdictTag(p)}</div>`).join("");
   paintTiles();
 }
 
@@ -383,7 +421,7 @@ function buildSheet(){
     if (p.category !== lastCat){ lastCat = p.category; html += `<div class="sec lbl">${esc(p.category)}</div>`; }
     html += `<div class="row${chosen.includes(p.key) ? " sel" : ""}" data-pick="${esc(p.key)}">
       <span class="box"></span><span class="nm">${esc(p.name)}</span>
-      ${verified(p) ? "" : '<span class="tag">UNVERIFIED</span>'}</div>`;
+      ${verdictTag(p)}</div>`;
   }
   $("sheetList").innerHTML = html || `<div class="center muted">No sensor matches.</div>`;
 }
@@ -514,6 +552,7 @@ function wantedKeys(){
 async function syncSelection(){
   const gen = ++pollGen;
   clearTimeout(pollTimer);
+  if (checking) return;                         // the sensor check owns the adapter
   const keys = wantedKeys();
   try { await postJSON("/select", keys); } catch (e) { /* the poll reports it */ }
   if (gen === pollGen && keys.length) poll(gen);
@@ -584,20 +623,78 @@ function startRec(){
 function stopRec(){
   const r = rec; rec = null; paintRec();
   if (!r.rows.length){ toast("Nothing was recorded."); return; }
-  const d = new Date(r.start), p = n => String(n).padStart(2, "0");
-  const name = "volvo-log-" + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + "-" +
-               p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds()) + ".csv";
-  const csv = buildCsv(r);
+  const name = "volvo-log-" + stamp(new Date(r.start)) + ".csv";
+  const where = saveFile(name, buildCsv(r));
+  toast(where ? "Saved " + r.rows.length + " samples to " + where : "Could not save the log.");
+}
+/* Saves text as a file; returns where it went, or "" on failure. */
+function saveFile(name, text){
   if (window.Android && window.Android.saveCsv){        // inside the Android app
-    const where = window.Android.saveCsv(name, csv);
-    toast(/^ERR/.test(where) ? "Could not save the log. " + where.slice(4)
-                             : "Saved " + r.rows.length + " samples to " + where);
-  } else {                                              // a normal browser: download it
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([csv], {type: "text/csv"}));
-    a.download = name; document.body.appendChild(a); a.click(); a.remove();
-    toast("Saved " + r.rows.length + " samples as " + name);
+    const where = window.Android.saveCsv(name, text);
+    return /^ERR/.test(where) ? "" : where;
   }
+  const a = document.createElement("a");                // a normal browser: download it
+  a.href = URL.createObjectURL(new Blob([text], {type: "text/csv"}));
+  a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  return name;
+}
+function stamp(d){
+  const p = n => String(n).padStart(2, "0");
+  return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + "-" +
+         p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
+}
+
+/* ---------- sensor check: which defined sensors does this car answer? ---------- */
+let checking = false, stopCheck = false;
+function checkCsv(c){
+  const cols = ["bus","ecu","group","identifier","status","key","name","unit","verdict","raw","value"];
+  return [cols.join(",")].concat(c.rows.map(r =>
+    cols.map(k => csvCell(k === "bus" ? c.bus : r[k])).join(","))).join("\r\n") + "\r\n";
+}
+function saveCheck(){
+  const c = checked[meta.current_bus]; if (!c) return;
+  const where = saveFile("volvo-sensors-" + c.bus + "-" + stamp(new Date(c.when)) + ".csv", checkCsv(c));
+  toast(where ? "Report saved to " + where : "Could not save the report.");
+}
+function paintCheck(){
+  if (checking) return;
+  const c = checked[meta.current_bus];
+  $("chkSave").classList.toggle("hide", !c);
+  $("chkBar").classList.add("hide");
+  $("chkBtn").textContent = c ? "Check again" : "Check all sensors";
+  if (!c){ $("chkState").textContent = ""; return; }
+  const n = v => c.rows.filter(r => r.verdict === v).length;
+  const fresh = c.rows.filter(r => r.verdict === "answered" && !/^(verified|experimental)/.test(r.status)).length;
+  $("chkState").innerHTML = `Last check ${esc(new Date(c.when).toLocaleString())}: ` +
+    `<b class="okc">${n("answered")} answer</b> (${fresh} of them unverified), ` +
+    `${n("absent")} not fitted, ${n("no-answer")} silent` + (n("error") ? `, ${n("error")} unreadable` : "") + ".";
+}
+async function runCheck(){
+  if (checking){ stopCheck = true; return; }
+  checking = true; stopCheck = false;
+  pollGen++; clearTimeout(pollTimer);            // the adapter does one thing at a time
+  const bus = meta.current_bus, rows = [];
+  $("chkBtn").textContent = "Stop"; $("chkSave").classList.add("hide");
+  $("chkBar").classList.remove("hide");
+  let total = 0, failed = "";
+  try {
+    for (let offset = 0; !stopCheck; ){
+      const d = await getJSON("/check?offset=" + offset + "&count=4");
+      if (d.error){ failed = d.error; break; }
+      total = d.total; rows.push(...d.rows); offset += d.rows.length;
+      $("chkBar").firstElementChild.style.width = (total ? offset * 100 / total : 100) + "%";
+      $("chkState").textContent = "Checking " + offset + " of " + total + "…";
+      if (!d.rows.length || offset >= total) break;
+    }
+  } catch (e) { failed = String(e); }
+  checking = false;
+  if (failed){ $("chkState").innerHTML = `<span class="badc">Check failed: ${esc(failed)}</span>`;
+               $("chkBar").classList.add("hide"); $("chkBtn").textContent = "Check all sensors"; return; }
+  if (stopCheck && rows.length < total){ toast("Check stopped; nothing was saved."); paintCheck(); return; }
+  checked[bus] = {bus, when: Date.now(), rows};
+  try { localStorage.setItem("vd.checked", JSON.stringify(checked)); } catch (e) {}
+  dead = new Set(); misses = {}; seedDead();
+  buildPanel(); paintCheck(); saveCheck(); syncSelection();
 }
 
 /* ---------- codes ---------- */
@@ -721,6 +818,8 @@ document.addEventListener("click", ev => {
   }
 });
 $("filter").addEventListener("input", buildLive);
+$("chkBtn").addEventListener("click", runCheck);
+$("chkSave").addEventListener("click", saveCheck);
 $("pickBtn").addEventListener("click", openSheet);
 $("sheetDone").addEventListener("click", closeSheet);
 $("sheetFilter").addEventListener("input", buildSheet);

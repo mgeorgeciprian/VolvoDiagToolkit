@@ -60,6 +60,15 @@ class Backend(ABC):
         the current bus, or {error}. Default: unsupported."""
         return {"error": "trouble codes are not available on this transport"}
 
+    def check_params(self, offset: int, count: int) -> dict:
+        """Read-only sensor check: read `count` defined parameters of the current
+        bus starting at `offset` once each and say how the car answered.
+        {bus, total, offset, rows:[{ecu, group, identifier, status, key, name,
+        unit, verdict, raw, value}]} with verdict answered / absent / no-answer /
+        error, or {error}. The caller walks offset up to total. Default:
+        unsupported."""
+        return {"error": "the sensor check is not available on this transport"}
+
     def last_stats(self) -> dict:
         """Stats from the most recent read_selected cycle: {cycle_ms, rate,
         selected, timeouts}. Empty if the backend doesn't track them."""
@@ -180,6 +189,20 @@ class FakeBackend(Backend):
                            {"name": "Particle Filter For Diesel", "value": "Fitted", "raw": 1},
                            {"name": "Cruise control", "value": "Yes", "raw": 2}],
         }
+
+    def check_params(self, offset: int, count: int) -> dict:
+        # Synthetic verdicts so the preview shows every outcome.
+        cat = self._CATALOG.get(self._bus, [])
+        verdicts = ("answered", "answered", "answered", "absent", "answered", "no-answer")
+        rows = []
+        for i, (key, name, unit, ecu, *_rest) in list(enumerate(cat))[offset:offset + count]:
+            verdict = verdicts[i % len(verdicts)]
+            rows.append({"ecu": ecu, "group": "", "identifier": "0x%04X" % (0x1000 + i),
+                         "status": "verified", "key": key, "name": name,
+                         "unit": _pretty_unit(unit), "verdict": verdict,
+                         "raw": "" if verdict == "no-answer" else "%04X" % (i * 37),
+                         "value": "" if verdict != "answered" else str(i * 37)})
+        return {"bus": self._bus, "total": len(cat), "offset": offset, "rows": rows}
 
     def read_dtcs(self) -> dict:
         if getattr(self, "_cleared", False):
@@ -917,6 +940,17 @@ def make_server(backend: Backend, interval: float = 0.5,
             elif path == "/config":
                 try:
                     self._json(backend.read_config())
+                except Exception as exc:  # noqa: BLE001
+                    self._json({"error": f"{type(exc).__name__}: {exc}"})
+            elif path == "/check":
+                # One small slice per request: this server has a single thread,
+                # so the page walks the list and stays responsive in between.
+                try:
+                    query = dict(part.split("=", 1) for part in
+                                 self.path.partition("?")[2].split("&") if "=" in part)
+                    offset = max(0, int(query.get("offset", "0")))
+                    count = min(10, max(1, int(query.get("count", "4"))))
+                    self._json(backend.check_params(offset, count))
                 except Exception as exc:  # noqa: BLE001
                     self._json({"error": f"{type(exc).__name__}: {exc}"})
             elif path == "/dtc":

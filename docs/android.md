@@ -43,3 +43,13 @@ answers `?` and the switch fails cleanly, falling back to the 500k bus.
 
 This is untested on a car: the pin assignment and the adapter's command set are
 both assumptions to confirm with `probe` and a first identity read.
+
+## Sensor check
+
+**Car > Sensor check** runs the CLI's `verify` sweep from the phone: every
+defined parameter of the current bus is read once and classed as answered, not
+fitted, silent or unreadable. The result is kept on the phone (silent and
+not-fitted sensors are then skipped by the dashboard pages, answering
+unverified ones are tagged) and saved as `volvo-sensors-<bus>-<date>.csv` in
+Downloads/VolvoDiag. That CSV is the input for promoting `candidate`
+definitions: see [adding-vehicle.md](adding-vehicle.md).

@@ -249,3 +249,23 @@ class MobilePageTest(unittest.TestCase):
         self.assertIn("Volvo Diag", html)
         # The phone page is read-only by construction: it never calls the write.
         self.assertNotIn("/dtc/clear", html)
+
+
+class SensorCheckTest(unittest.TestCase):
+    def test_check_walks_the_list_in_slices(self):
+        srv = Server(RecordingBackend(True))
+        self.addCleanup(srv.close)
+        status, first = srv.request("GET", "/check?offset=0&count=4")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(first["rows"]), 4)
+        self.assertGreater(first["total"], 4)
+        self.assertTrue(all(r["verdict"] in ("answered", "absent", "no-answer", "error")
+                            for r in first["rows"]))
+        status, rest = srv.request("GET", f"/check?offset={first['total']}&count=4")
+        self.assertEqual(rest["rows"], [])
+
+    def test_check_slice_size_is_capped(self):
+        srv = Server(RecordingBackend(True))
+        self.addCleanup(srv.close)
+        _status, body = srv.request("GET", "/check?offset=0&count=999")
+        self.assertLessEqual(len(body["rows"]), 10)

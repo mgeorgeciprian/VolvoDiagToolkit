@@ -237,6 +237,42 @@ class VolvoBackend:
                 except Exception:  # noqa: BLE001
                     pass
 
+    def check_params(self, offset: int, count: int) -> dict:
+        """The CLI's `verify` sweep, one slice at a time (read-only)."""
+        from . import discover
+        from .poll import read_timeout
+        from .transport.base import TransportError
+
+        if self._ecm is None:
+            return {"error": "link is down — reconnect the adapter"}
+        params = [p for p in self._bus_params() if p.identifier is not None]
+        default_group = self.db.ecus["ECM"].volvo_group if "ECM" in self.db.ecus else 0x11
+        rows = []
+        for p in params[offset:offset + count]:
+            group = p.group or default_group
+            raw_hex, value = "", ""
+            try:
+                # One-off sweep, so wait longer than the live poll does before
+                # calling an id unanswered.
+                raw = self._ecm.read_identifier(p.identifier, group,
+                                                max(read_timeout(p.status), 0.4))
+            except TransportError:
+                verdict = "no-answer"
+            else:
+                raw_hex = raw.hex().upper()
+                try:
+                    decoded = p.decode_value(raw)
+                    verdict = discover.classify(raw, decoded)
+                    value = (str(round(decoded, 4)) if isinstance(decoded, float)
+                             else str(decoded))
+                except Exception as exc:  # noqa: BLE001 — a bad decode is a result
+                    verdict, value = "error", str(exc)
+            rows.append({"ecu": p.ecu, "group": f"0x{group:02X}",
+                         "identifier": f"0x{p.identifier:04X}", "status": p.status,
+                         "key": p.key, "name": p.name, "unit": web._pretty_unit(p.unit),
+                         "verdict": verdict, "raw": raw_hex, "value": value})
+        return {"bus": self._bus, "total": len(params), "offset": offset, "rows": rows}
+
     def read_dtcs(self) -> dict:
         from .transport.base import TransportError
         from .volvo import dtc as dtcmod
