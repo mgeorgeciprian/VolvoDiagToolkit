@@ -143,6 +143,15 @@ nav button.on{color:var(--accent)}
 #toast{position:fixed;left:16px;right:16px;bottom:calc(92px + env(safe-area-inset-bottom));z-index:20;
   max-width:608px;margin:0 auto;background:#223040;border:1px solid var(--line);border-radius:14px;
   padding:13px 16px;font-size:14px;box-shadow:0 10px 30px -12px #000;word-break:break-word}
+#sheet{position:fixed;inset:0;z-index:30;background:var(--bg);display:flex;flex-direction:column}
+#sheet .top{padding:calc(14px + env(safe-area-inset-top)) 16px 12px;border-bottom:1px solid var(--line)}
+#sheet .top h2{margin:0 0 4px;font-size:19px}
+#sheet .list{flex:1;overflow-y:auto;padding:0 0 12px;-webkit-overflow-scrolling:touch}
+#sheet .sec{padding:16px 16px 6px;position:sticky;top:0;background:var(--bg)}
+#sheet .row{border-top:0;border-bottom:1px solid var(--line)}
+#sheet .row .tag{font:700 10px system-ui,sans-serif;letter-spacing:.06em;color:var(--warn);
+  border:1px solid var(--warn);border-radius:6px;padding:1px 5px;white-space:nowrap}
+#sheet .bottom{padding:12px 16px calc(12px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}
 .hide{display:none!important}
 @media (prefers-reduced-motion:reduce){.gauge .arc{transition:none}}
 </style></head>
@@ -175,7 +184,7 @@ nav button.on{color:var(--accent)}
     <div class="chips" id="panelChips"></div>
     <div class="grid" id="gauges"></div>
     <div class="grid hide" id="tiles"></div>
-    <button class="btn ghost hide" id="unvBtn" style="margin-top:12px"></button>
+    <button class="btn ghost hide" id="pickBtn" style="margin-top:12px">Choose sensors</button>
     <p class="muted small hide" id="panelNote" style="margin:12px 4px 0"></p>
     <div class="card center hide" id="dashEmpty"><div class="big">No gauges on this bus</div>
       <div class="muted">Switch to the 500k bus under Car info.</div></div>
@@ -201,6 +210,13 @@ nav button.on{color:var(--accent)}
   </section>
 </div>
 
+<div id="sheet" class="hide" role="dialog" aria-modal="true">
+  <div class="top"><h2 id="sheetTitle"></h2>
+    <div class="muted small" id="sheetSub"></div>
+    <input type="search" id="sheetFilter" placeholder="Search sensors" autocomplete="off" style="margin-top:12px"></div>
+  <div class="list" id="sheetList"></div>
+  <div class="bottom"><button class="btn" id="sheetDone">Done</button></div>
+</div>
 <div id="toast" class="hide" role="status"></div>
 <nav><div class="in">
   <button data-go="home" class="on"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg>Home</button>
@@ -241,6 +257,7 @@ let cfgLoaded = false;
 // category (the part after "ECM \u00b7 ") is listed, plus any extra keys.
 const PANELS = [
   {id:"main",   name:"Essentials"},
+  {id:"mine",   name:"My sensors",   any:true},
   {id:"dpf",    name:"DPF",          cats:["DPF & exhaust"]},
   {id:"turbo",  name:"Turbo & EGR",  cats:["Boost","EGR"], keys:["maf","air_mass_desired","air_mass_per_stroke"]},
   {id:"engine", name:"Engine & oil", cats:["Engine","Temperatures"]},
@@ -248,7 +265,9 @@ const PANELS = [
   {id:"elec",   name:"Electrical",   cats:["Electrical","Glow & start"]},
 ];
 let panel = "main";
-let showUnverified = false;
+let picked = {};               // page id -> chosen sensor keys (absent: the verified ones)
+try { picked = JSON.parse(localStorage.getItem("vd.picked") || "{}") || {}; } catch (e) { picked = {}; }
+function savePicked(){ try { localStorage.setItem("vd.picked", JSON.stringify(picked)); } catch (e) {} }
 let misses = {};               // key -> consecutive polls without an answer
 let dead = new Set();          // sensors this car does not answer; no longer polled
 let hist = {};                 // key -> recent numbers, for the small trend line
@@ -305,15 +324,20 @@ async function loadParams(){
 
 /* ---------- themed dashboard pages ---------- */
 const verified = p => /^(verified|experimental)/.test(p.status || "");
+const panelDef = () => PANELS.find(x => x.id === panel);
+/* Every sensor a page may show (all=true), or the ones chosen for it. */
 function panelParams(all){
-  const def = PANELS.find(x => x.id === panel);
-  if (!def || !def.cats) return [];
-  const list = params.filter(p => {
+  const def = panelDef();
+  if (!def || def.id === "main") return [];
+  const list = def.any ? params.slice() : params.filter(p => {
     const cat = String(p.category).split(" \u00b7 ").pop();
     return (p.ecu === "ECM" && def.cats.includes(cat)) || (def.keys || []).includes(p.key);
   });
-  list.sort((a, b) => verified(b) - verified(a));
-  return all ? list : list.filter(p => showUnverified || verified(p));
+  if (!def.any) list.sort((a, b) => verified(b) - verified(a));
+  if (all) return list;
+  const chosen = picked[def.id];
+  return chosen ? list.filter(p => chosen.includes(p.key))
+                : (def.any ? [] : list.filter(verified));
 }
 function buildPanel(){
   $("panelChips").innerHTML = PANELS.map(x =>
@@ -322,22 +346,50 @@ function buildPanel(){
   $("gauges").classList.toggle("hide", !main);
   $("dashEmpty").classList.toggle("hide", !main || dash.length > 0);
   $("tiles").classList.toggle("hide", main);
-  const btn = $("unvBtn"), note = $("panelNote");
-  if (main){ btn.classList.add("hide"); note.classList.add("hide"); return; }
+  const btn = $("pickBtn"), note = $("panelNote");
+  btn.classList.toggle("hide", main);
+  if (main){ note.classList.add("hide"); return; }
   const all = panelParams(true), list = panelParams(false);
-  const extra = all.filter(p => !verified(p)).length;
-  btn.classList.toggle("hide", extra === 0);
-  btn.textContent = showUnverified ? "Hide unverified sensors" : "Show " + extra + " unverified sensors";
-  note.classList.toggle("hide", list.length > 0 && !showUnverified);
-  note.textContent = !list.length ? "No sensors for this page on the current bus."
-    : "Unverified sensors come from the toolkit's untested definitions: the scaling or meaning " +
-      "can be wrong, and each one slows the readings down.";
+  btn.textContent = "Choose sensors (" + list.length + " of " + all.length + ")";
+  note.classList.toggle("hide", list.length > 0);
+  note.textContent = !all.length ? "No sensors for this page on the current bus."
+    : panelDef().any ? "Your own page: tap Choose sensors and pick anything the car offers."
+    : "No sensors chosen for this page.";
   $("tiles").innerHTML = list.map(p => `
     <div class="vt" id="t-${esc(p.key)}"><div class="n">${esc(p.name)}</div>
       <div class="v none">…</div>
       <svg viewBox="0 0 100 26" preserveAspectRatio="none"><polyline points=""/></svg>
       ${verified(p) ? "" : '<span class="tag">UNVERIFIED</span>'}</div>`).join("");
   paintTiles();
+}
+
+/* ---------- sensor picker for the current page ---------- */
+function openSheet(){
+  const def = panelDef();
+  $("sheetTitle").textContent = def.name + ": choose sensors";
+  $("sheetSub").textContent = "Unverified ones may show wrong values. Fewer sensors refresh faster.";
+  $("sheetFilter").value = "";
+  if (!picked[def.id]) picked[def.id] = panelParams(false).map(p => p.key);
+  buildSheet();
+  $("sheet").classList.remove("hide");
+  pollGen++; clearTimeout(pollTimer);          // no polling behind the picker
+}
+function buildSheet(){
+  const def = panelDef(), chosen = picked[def.id] || [];
+  const q = $("sheetFilter").value.trim().toLowerCase();
+  let html = "", lastCat = null;
+  for (const p of panelParams(true)){
+    if (q && !(p.name.toLowerCase().includes(q) || p.key.toLowerCase().includes(q))) continue;
+    if (p.category !== lastCat){ lastCat = p.category; html += `<div class="sec lbl">${esc(p.category)}</div>`; }
+    html += `<div class="row${chosen.includes(p.key) ? " sel" : ""}" data-pick="${esc(p.key)}">
+      <span class="box"></span><span class="nm">${esc(p.name)}</span>
+      ${verified(p) ? "" : '<span class="tag">UNVERIFIED</span>'}</div>`;
+  }
+  $("sheetList").innerHTML = html || `<div class="center muted">No sensor matches.</div>`;
+}
+function closeSheet(){
+  $("sheet").classList.add("hide");
+  savePicked(); buildPanel(); syncSelection();
 }
 function paintTiles(){
   for (const p of panelParams(false)){
@@ -641,6 +693,15 @@ document.addEventListener("click", ev => {
   }
   const bus = ev.target.closest("[data-bus]");
   if (bus){ switchBus(bus.dataset.bus); return; }
+  const pick = ev.target.closest("[data-pick]");
+  if (pick){
+    const def = panelDef(), key = pick.dataset.pick;
+    const chosen = picked[def.id] || (picked[def.id] = []);
+    const i = chosen.indexOf(key);
+    if (i >= 0) chosen.splice(i, 1); else { chosen.push(key); dead.delete(key); misses[key] = 0; }
+    pick.classList.toggle("sel", i < 0);
+    return;
+  }
   const head = ev.target.closest(".ghead");
   if (head){
     const g = head.parentNode, cat = g.dataset.cat;
@@ -660,7 +721,9 @@ document.addEventListener("click", ev => {
   }
 });
 $("filter").addEventListener("input", buildLive);
-$("unvBtn").addEventListener("click", () => { showUnverified = !showUnverified; buildPanel(); syncSelection(); });
+$("pickBtn").addEventListener("click", openSheet);
+$("sheetDone").addEventListener("click", closeSheet);
+$("sheetFilter").addEventListener("input", buildSheet);
 $("recBtn").addEventListener("click", () => rec ? stopRec() : startRec());
 $("scanBtn").addEventListener("click", scanCodes);
 $("cfgBtn").addEventListener("click", loadConfig);
